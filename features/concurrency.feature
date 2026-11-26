@@ -67,3 +67,18 @@ Feature: Changes are checked against what was read
       And another writer changes its total without changing its version
       When I change the status of the Order I read
       Then the change is saved
+
+  # Two writers read the same Order. The first adds a line and is saved; the
+  # second adds a line to the copy it read, which is now old. Only the list
+  # changes, yet the Order's version is checked and advanced in the same
+  # command as the line, so the second is refused: two changes from the same
+  # read meet this way however the two are timed.
+  Rule: A versioned record's version is checked and advanced on every change, even one that only adds to a list it owns
+
+    Scenario: The second of two changes that only add to a list, from the same read, is a conflict
+      Given an Order with a version, read from the database by two writers
+      When both writers add a line to the Order they read, the second after the first is saved
+      Then the first writer's change is saved
+      And the second fails as a conflict naming the Order's key
+      And the Order has exactly one new line
+      And its version advanced by one

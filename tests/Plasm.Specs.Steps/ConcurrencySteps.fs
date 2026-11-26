@@ -4,6 +4,7 @@ open Reqnroll
 open Plasm
 open Plasm.TestDomain
 open Plasm.TestDomain.Domain
+open Plasm.TestDomain.Database
 
 /// A record without a version field, for concurrency.feature.
 module Notes =
@@ -143,3 +144,74 @@ type ConcurrencySteps(w: World) =
             saved r
         }
         |> unit
+
+    // Scenario: two changes that only add to a list, from the same read
+
+    [<StepDefinition("an Order with a version, read from the database by two writers")>]
+    member _.ReadByTwo() =
+        task {
+            let! product = Seed.product w.Db "LINE"
+            let! id = Seed.order w.Db None "draft" 10m (Seed.at 1)
+            let! first = w.Repo.One(plasm { for o in tableOf<Order> do where (o.Id = id) })
+            let! second = w.Repo.One(plasm { for o in tableOf<Order> do where (o.Id = id) })
+            let first = (ok first).Value
+            equal 0 first.Lines.Length "lines read"
+            w.Set("product", product)
+            w.Set("firstWriter", first)
+            w.Set("secondWriter", (ok second).Value)
+        }
+        |> unit
+
+    [<StepDefinition("both writers add a line to the Order they read, the second after the first is saved")>]
+    member _.BothAddLines() =
+        task {
+            let product = w.Get<ProductId> "product"
+
+            let addLine (order: Order) =
+                let line =
+                    { Id = OrderLineId 0L
+                      OrderId = order.Id
+                      ProductId = product
+                      Quantity = Quantity.unsafeOne
+                      UnitPrice = 1m }
+
+                order |> edit (fun o -> { o with Lines = o.Lines @ [ line ] })
+
+            let! first = w.Repo.Transact(addLine (w.Get<Order> "firstWriter"): Tx<_, unit>)
+            let! second = w.Repo.Transact(addLine (w.Get<Order> "secondWriter"): Tx<_, unit>)
+            w.Set("firstAdd", first |> Result.map ignore)
+            w.Set("secondAdd", second |> Result.map ignore)
+        }
+        |> unit
+
+    [<StepDefinition("the first writer's change is saved")>]
+    member _.FirstSaved() =
+        match w.Get<Result<unit, TransactionError<unit>>> "firstAdd" with
+        | Ok() -> ()
+        | Error e -> failwith $"the first writer's change failed: {e}"
+
+    [<StepDefinition("the second fails as a conflict naming the Order's key")>]
+    member _.SecondConflict() =
+        match w.Get<Result<unit, TransactionError<unit>>> "secondAdd" with
+        | Error e when e.Failure.IsConflict ->
+            equal (Some(box (w.Get<Order> "secondWriter").Id)) (conflictKey e.Failure) "the key the conflict names"
+        | other -> failwithf "expected the second writer's change to be a conflict, got %A" other
+
+    [<StepDefinition("the Order has exactly one new line")>]
+    member _.OneNewLine() =
+        task {
+            let id = (w.Get<Order> "firstWriter").Id
+            let! lines = w.Repo.All(plasm { for l in tableOf<OrderLine> do where (l.OrderId = id) })
+            equal 1 (ok lines).Length "the Order's lines"
+        }
+        |> unit
+
+    [<StepDefinition("its version advanced by one")>]
+    member _.VersionAdvanced() =
+        task {
+            let read = w.Get<Order> "firstWriter"
+            let! stored = w.Repo.One(plasm { for o in tableOf<Order> do where (o.Id = read.Id) })
+            equal (read.Version + 1) (ok stored).Value.Version "the Order's version"
+        }
+        |> unit
+
