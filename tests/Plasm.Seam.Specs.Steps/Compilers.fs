@@ -49,7 +49,9 @@ let plasmAssemblies =
       typeof<Plasm.CSharp.Missing>.Assembly.Location
       typeof<Plasm.Sqlite.SqliteOptions>.Assembly.Location
       typeof<Microsoft.Data.Sqlite.SqliteConnection>.Assembly.Location
-      typeof<Microsoft.FSharp.Core.Unit>.Assembly.Location ]
+      typeof<Microsoft.FSharp.Core.Unit>.Assembly.Location
+      // A host's HTTP scenarios run on a test server.
+      typeof<Microsoft.AspNetCore.TestHost.TestServer>.Assembly.Location ]
 
 /// Every reference a host over the data project has: the frameworks, Plasm, FSharp.Core.
 let references () = frameworkAssemblies.Value @ plasmAssemblies

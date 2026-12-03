@@ -60,9 +60,11 @@ type Config =
       Cases: List<CaseConfig>
       Fields: List<FieldConfig>
       /// The host's own types the JSON context lists too, as written.
-      Json: List<string> }
+      Json: List<string>
+      /// The host's class that answers HTTP (SeamHttp), as written, and where.
+      mutable Answers: (string * At) option }
 
-let private attributes = [ "SeamData"; "SeamView"; "SeamField"; "SeamCase"; "SeamJson" ]
+let private attributes = [ "SeamData"; "SeamView"; "SeamField"; "SeamCase"; "SeamJson"; "SeamHttp" ]
 
 let read (file: string) : Config =
     if not (System.IO.File.Exists file) then
@@ -74,7 +76,8 @@ let read (file: string) : Config =
           Views = List()
           Cases = List()
           Fields = List()
-          Json = List() }
+          Json = List()
+          Answers = None }
 
     let where (node: SyntaxNode) =
         let p = node.GetLocation().GetLineSpan().StartLinePosition
@@ -198,6 +201,15 @@ let read (file: string) : Config =
                     bad a $"SeamField is written twice for {field.Record}.{field.Member}"
 
                 config.Fields.Add field
+            | "SeamHttp" ->
+                if positional.Length <> 1 then
+                    bad a "SeamHttp takes one class: SeamHttp(typeof(YourAnswers))"
+
+                setNamed []
+
+                match config.Answers with
+                | Some(named, _) -> bad a $"SeamHttp is written twice; {named} answers already"
+                | None -> config.Answers <- Some(typeOf positional[0].Expression, at)
             | "SeamJson" ->
                 setNamed []
 

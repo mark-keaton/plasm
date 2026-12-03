@@ -160,4 +160,6 @@ type SeamModel =
       HostJson: List<string>
       /// Each Edit a request takes (Edit<string?>), and the type its JSON
       /// converter is closed over (EditJson<string>): what typeof can name.
-      Edits: Dictionary<string, string> }
+      Edits: Dictionary<string, string>
+      /// The host's class that answers HTTP (SeamHttp), when it names one.
+      Answers: string option }

@@ -136,6 +136,20 @@ let private viewsFile (seam: SeamModel) =
 
         line "]);"
 
+    // Each refusal's codes as constants, for a switch on Refused.Code that a
+    // typo cannot break (seam-http-answers.feature).
+    for r in seam.Refusals do
+        let name = (r.Display.Split('.') |> Array.last) + "Codes"
+        line ""
+        line $"/// The codes of {r.Display}, each Refused.Code its case gives."
+        line $"public static class {name}"
+        line "{"
+
+        for code in r.Codes do
+            line $"    public const string {code} = \"{code}\";"
+
+        line "}"
+
     short (text.ToString())
 
 // ---- the mapping ----
@@ -539,9 +553,29 @@ let hasHttp (shape: OutcomeShape) =
     (shape.Cases |> List.filter (fun (cs, _) -> cs.IsNone) |> List.length) = 1
     && shape.Cases |> List.forall (fun c -> (status shape c).IsSome)
 
+/// The answer of IHttpAnswers to an outcome's value, by the outcome's name.
+let private answerOf (shape: OutcomeShape) =
+    match shape.Name with
+    | "FindResult" -> "Found"
+    | "AddResult" -> "Added"
+    | "RequestResult" -> "Answered"
+    | _ -> "Changed"
+
 let private httpFile (seam: SeamModel) =
     let text = StringBuilder(start seam [ "System"; "System.Threading.Tasks"; "Microsoft.AspNetCore.Http"; "Plasm.CSharp" ])
     let line (s: string) = text.Append(s).Append('\n') |> ignore
+
+    // Each case's answer: the application's class's (SeamHttp), or Plasm's.
+    let failure (shape: OutcomeShape) ((cs, n) as c: string option * string) =
+        match seam.Answers with
+        | Some answers when cs.IsSome -> $"{answers}.{n}(x)"
+        | _ -> fst (status shape c).Value
+
+    let success (shape: OutcomeShape) =
+        match seam.Answers with
+        | Some answers when shape.Name = "AddResult" -> $"{answers}.Added(x, location(x))"
+        | Some answers -> $"{answers}.{answerOf shape}(x)"
+        | None -> fst (status shape (None, "T")).Value
 
     line
         """
@@ -560,9 +594,12 @@ public static class SeamHttp
         let pass = if created then "location" else ""
 
         let says =
-            shape.Cases
-            |> List.map (fun ((cs, n) as c) -> $"""{(if cs.IsNone then "its value" else n)} {snd (status shape c).Value}""")
-            |> String.concat ", "
+            match seam.Answers with
+            | Some answers -> $"as {answers} answers each case"
+            | None ->
+                shape.Cases
+                |> List.map (fun ((cs, n) as c) -> $"""{(if cs.IsNone then "its value" else n)} {snd (status shape c).Value}""")
+                |> String.concat ", "
 
         let urlNote = if created then " `location` is the new value's URL." else ""
         line $"    /// {shape.Name}: {says}.{urlNote}"
@@ -570,14 +607,75 @@ public static class SeamHttp
         line "    {"
 
         for (cs, _) as c in shape.Cases do
-            line $"""        {cs |> Option.defaultValue "T"} x => {fst (status shape c).Value},"""
+            let answer = if cs.IsNone then success shape else failure shape c
+            line $"""        {cs |> Option.defaultValue "T"} x => {answer},"""
 
         line "    };"
         line ""
         line $"    public static async Task<IResult> ToHttp<T>(this Task<{shape.Cs}<T>> outcome{extra}) where T : notnull =>"
         line $"        (await outcome).ToHttp({pass});"
 
+        // A success of the caller's own, per call (an envelope the API wraps its
+        // value in), each case answered as above (seam-http-answers.feature).
+        line ""
+        line $"    /// {shape.Name}: its value as `success` answers it, each case as above."
+        line $"    public static IResult ToHttp<T>(this {shape.Cs}<T> outcome, Func<T, IResult> success) where T : notnull => outcome switch"
+        line "    {"
+
+        for (cs, _) as c in shape.Cases do
+            let answer = if cs.IsNone then "success(x)" else failure shape c
+            line $"""        {cs |> Option.defaultValue "T"} x => {answer},"""
+
+        line "    };"
+        line ""
+        line $"    public static async Task<IResult> ToHttp<T>(this Task<{shape.Cs}<T>> outcome, Func<T, IResult> success) where T : notnull =>"
+        line "        (await outcome).ToHttp(success);"
+
     line "}"
+
+    // The application's answers, a class it names once in Seam.cs: what it
+    // implements, and Plasm's, to delegate to.
+    match seam.Answers with
+    | None -> ()
+    | Some _ ->
+        line
+            """
+/// The answers of an application's HTTP to every outcome (Seam.cs names the
+/// class, [assembly: SeamHttp(typeof(...))], and each ToHttp calls it): an
+/// outcome's value, and each case it can be. A class that leaves one out does
+/// not build.
+public interface IHttpAnswers
+{
+    /// FindResult's value.
+    static abstract IResult Found<T>(T value) where T : notnull;
+    /// AddResult's value, and the URL ToHttp is given for it.
+    static abstract IResult Added<T>(T value, string location) where T : notnull;
+    /// ChangeResult's value.
+    static abstract IResult Changed<T>(T value) where T : notnull;
+    /// RequestResult's value.
+    static abstract IResult Answered<T>(T value) where T : notnull;
+    static abstract IResult Missing(Missing missing);
+    /// Each problem with its field, its message and its kind (ProblemKind).
+    static abstract IResult Invalid(Invalid invalid);
+    /// The refusal's code (its union's Codes class names each) and message.
+    static abstract IResult Refused(Refused refused);
+    static abstract IResult Stale(Stale stale);
+}
+
+/// Plasm's answers, ToHttp's without SeamHttp, for an application's class to
+/// delegate the answers it keeps to.
+public sealed class SeamHttpDefault : IHttpAnswers
+{
+    public static IResult Found<T>(T value) where T : notnull => Results.Ok(value);
+    public static IResult Added<T>(T value, string location) where T : notnull => Results.Created(location, value);
+    public static IResult Changed<T>(T value) where T : notnull => Results.Ok(value);
+    public static IResult Answered<T>(T value) where T : notnull => Results.Ok(value);
+    public static IResult Missing(Missing missing) => Results.NotFound(missing);
+    public static IResult Invalid(Invalid invalid) => Results.BadRequest(invalid);
+    public static IResult Refused(Refused refused) => Results.UnprocessableEntity(refused);
+    public static IResult Stale(Stale stale) => Results.Conflict(stale);
+}"""
+
     short (text.ToString())
 
 /// AddXxx, for a data type opened from its Store: ASP.NET opens it when the

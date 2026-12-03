@@ -19,5 +19,8 @@
     <PackageReference Include="FSharp.Compiler.Service" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Reqnroll" />
+    <!-- A host's HTTP scenarios run ASP.NET in process, minimal APIs and MVC, on a test server. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
   </ItemGroup>
 </Project>

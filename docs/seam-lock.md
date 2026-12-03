@@ -50,8 +50,9 @@ parameters    = "(" , [ parameter , { ", " , parameter } ] , ")" ;
 parameter     = cs-type , " " , name ;
 constraint    = " where " , name , " : " , ( "struct" | "class" ) ;
 
-http          = "http " , name , eol , { status-line } ;
+http          = ( "http " , name , eol , { status-line } ) | answers ;
 status-line   = "  " , ( "value" | name ) , " " , digit , digit , digit , eol ;
+answers       = "http answers " , fsharp , eol ;  (* format 2 *)
 
 json          = "json SeamJson" , eol , { type-line } ;
 type-line     = "  " , cs-type , eol ;
@@ -78,7 +79,9 @@ A header's clauses come in the order the grammar gives them.
 
 ## What each line says
 
-- **version-line**: the format the lock is written in.
+- **version-line**: the format the lock is written in: the lowest that can
+  read it. A lock is format 1 unless it has a line that came later: `http
+  answers` came in format 2.
   ```example version-line
   seam.lock 1
   ```
@@ -137,6 +140,19 @@ A header's clauses come in the order the grammar gives them.
     value 201
     Invalid 400
   ```
+- **answers**: the host's own class answers HTTP (Seam.cs names it,
+  `[assembly: SeamHttp(typeof(...))]`), in place of every `http` section. Its
+  statuses are the host's code, so the lock says only which class answers. It
+  came in format 2: a lock that has it says `seam.lock 2`, and a format-1 lock
+  that has it is refused.
+  ```example answers http
+  seam.lock 2
+  http answers Conduit.ConduitAnswers
+  ```
+  ```refused
+  seam.lock 1
+  http answers Conduit.ConduitAnswers
+  ```
 - **json**: every type the JSON context lists.
   ```example json type-line
   json SeamJson
@@ -185,7 +201,10 @@ The first line that is not a comment names the format.
   is compared as it is.
 - **A lock of a format newer than the seam knows** is refused, naming both
   versions. An older seam cannot know what a newer line means: build with the
-  Plasm.CSharp that wrote it, or a newer one.
+  Plasm.CSharp that wrote it, or a newer one. 0.5.0's seam reads format 1, so
+  it refuses a lock with `http answers` this way: `seam.lock 2 is a format
+  newer than this Plasm.Seam reads (1): build with the Plasm.CSharp that wrote
+  it, or a newer one`. A lock without it stays format 1, and 0.5.0 reads it.
 
 What may change, and when:
 

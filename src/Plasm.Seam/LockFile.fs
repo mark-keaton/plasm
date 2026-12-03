@@ -7,10 +7,17 @@ open System
 open System.Text
 open System.Text.RegularExpressions
 
-/// The format this tool writes. A lock without a version line is format 0
-/// (written before 0.5.0 was released), which is read and written again.
+/// The newest format this tool reads and writes. A lock without a version
+/// line is format 0 (written before 0.5.0 was released), which is read and
+/// written again. A lock says the lowest format that can read it: 1, or 2
+/// when it has `http answers` (seam-http-answers.feature), so a lock that has
+/// not is still read by 0.5.0's seam.
 [<Literal>]
-let Current = 1
+let Current = 2
+
+/// The format `http answers` came in.
+[<Literal>]
+let AnswersFormat = 2
 
 type Field = { Name: string; Type: string }
 
@@ -34,6 +41,8 @@ type Section =
     /// opened: the Store's place; file: its database a file; registered: AddXxx.
     | Class of name: string * ofType: string * opened: string option * file: bool * registered: string option * members: Signature list
     | Http of name: string * statuses: (string * int) list
+    /// The host's class that answers HTTP (SeamHttp), in place of every Http.
+    | Answers of className: string
     | Json of types: string list
 
 type Lock = { Version: int; Sections: Section list }
@@ -82,6 +91,7 @@ let headerText (s: Section) =
         let r = match registered with Some n -> $", registered by {n}" | None -> ""
         $"class {name} = {of'}{o}{f}{r}"
     | Http(name, _) -> $"http {name}"
+    | Answers c -> $"http answers {c}"
     | Json _ -> "json SeamJson"
 
 /// A section's member lines, without their indent.
@@ -92,6 +102,7 @@ let memberTexts (s: Section) : string list =
     | Refusal(_, codes) -> codes
     | Class(_, _, _, _, _, members) -> members |> List.map signatureText
     | Http(_, statuses) -> statuses |> List.map (fun (c, n) -> $"{c} {n}")
+    | Answers _ -> []
     | Json types -> types
 
 /// The lock as text: its comment, its version, its sections.
@@ -281,6 +292,7 @@ let private headers =
               (if m.Groups[10].Success then Some m.Groups[11].Value else None),
               []
           ))
+      Regex($@"^http answers ({fsharp})$"), (fun m -> Answers m.Groups[1].Value)
       Regex($@"^http ({name})$"), (fun m -> Http(m.Groups[1].Value, []))
       Regex("^json SeamJson$"), (fun _ -> Json []) ]
 
@@ -338,6 +350,7 @@ let addMember (version: int) (section: Section) (text: string) : Result<Section,
     | Http(n, ss) ->
         let m = Regex($@"^(value|{name}) ([0-9]{{3}})$").Match text
         if m.Success then Ok(Http(n, ss @ [ m.Groups[1].Value, int m.Groups[2].Value ])) else no ()
+    | Answers _ -> no ()
     | Json ts -> if isType text then Ok(Json(ts @ [ text ])) else no ()
 
 let private rank (s: Section) =
@@ -346,7 +359,8 @@ let private rank (s: Section) =
     | Union _ -> 1
     | Refusal _ -> 2
     | Class _ -> 3
-    | Http _ -> 4
+    | Http _
+    | Answers _ -> 4
     | Json _ -> 5
 
 let private word (s: Section) = (headerText s).Split(' ').[0]
@@ -372,6 +386,11 @@ let parse (text: string) : Result<Lock, (int * string) list> =
                 version <- Some v
         | Some(Header s) ->
             seen <- true
+
+            match s with
+            | Answers _ when defaultArg version 0 < AnswersFormat ->
+                errors.Add(number, $"\"{raw.TrimEnd('\r', ' ')}\" is format {AnswersFormat}, and the lock says it is format {defaultArg version 0}")
+            | _ -> ()
 
             match Seq.tryLast sections with
             | Some last when rank s < rank last -> errors.Add(number, $"\"{raw.TrimEnd('\r', ' ')}\": a {word s} comes before every {word last}")
@@ -406,6 +425,7 @@ let private key (s: Section) =
     | Refusal(o, _) -> "refusal " + o
     | Class(n, _, _, _, _, _) -> "class " + n
     | Http(n, _) -> "http " + n
+    | Answers _ -> "http answers"
     | Json _ -> "json"
 
 /// What changed from `before` to `after`, a line each; empty when they are the

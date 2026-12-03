@@ -35,8 +35,8 @@ fi
 [ -f "$feed/Plasm.CSharp.$version.nupkg" ] || { echo "seam-tool: $feed has no Plasm.CSharp.$version.nupkg"; exit 1; }
 app="$work/app"
 mkdir -p "$app"
-cp -R "$here/Data" "$here/Api" "$app/"
-rm -rf "$app/Data/bin" "$app/Data/obj" "$app/Api/bin" "$app/Api/obj" "$app/Api/Seam" "$app/Api/seam.lock"
+cp -R "$here/Data" "$here/Api" "$here/Web" "$app/"
+rm -rf "$app/Data/bin" "$app/Data/obj" "$app/Api/bin" "$app/Api/obj" "$app/Api/Seam" "$app/Api/seam.lock" "$app/Web/bin" "$app/Web/obj" "$app/Web/Seam" "$app/Web/seam.lock"
 cat > "$app/nuget.config" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
@@ -183,4 +183,22 @@ expect 'changed {"customer":null} invalid customer' "a field sent as null where 
 if diff -u "$work/jit.txt" "$work/native.txt"; then echo "seam-tool: the native host prints what the runtime prints"; else echo "seam-tool: the native host differs from the runtime"; failed=1; fi
 others=$(grep 'warning IL' "$work/native.log" | grep -v -E 'IL2104|IL3053' || true)
 if [ -n "$others" ]; then echo "seam-tool: the native publish warns beyond FSharp.Core's two summary lines:"; printf '%s\n' "$others" | sed 's/\[.*//' | sort -u | head; failed=1; else echo "seam-tool: the native publish warns only FSharp.Core's two summary lines"; fi
+
+# A web host that answers HTTP its own way (Web/Seam.cs names Answers): each
+# answer ToHttp gives, run as ASP.NET runs a result, under the runtime and as
+# a native binary, which must print the same (seam-http-answers.feature).
+dotnet build "$app/Web" -c Release -p:PlasmVersion="$version" -o "$work/web-jit" -v q -m:1 -nodeReuse:false > "$work/web-build.log" 2>&1 || { echo "seam-tool: the web host did not build"; grep -E ' error ' "$work/web-build.log" | sed 's/\[.*//' | sort -u | head; exit 1; }
+dotnet "$work/web-jit/Web.dll" > "$work/web-jit.txt" 2>&1 || true
+dotnet publish "$app/Web" -c Release -r "$rid" -p:PlasmVersion="$version" -o "$work/web-native" -v m -m:1 -nodeReuse:false > "$work/web-native.log" 2>&1 || { tail -30 "$work/web-native.log"; exit 1; }
+"$work/web-native/Web" > "$work/web-native.txt" 2>&1 || true
+echo "--- the web host on $rid, runtime"; cat "$work/web-jit.txt"
+web() { if grep -qxF "$1" "$work/web-jit.txt"; then echo "seam-tool: $2"; else echo "seam-tool FAILED: $2"; failed=1; fi; }
+web 'web found 200 {"order":{"id":"01900000-0000-7000-8000-000000000001","customer":"Ada","note":"by the door","lines":[{"part":"bolt","quantity":4}],"status":{"kind":"shipped","at":"2026-11-24T09:00:00+00:00"},"version":2}}' "a success of the host's own, per call: its envelope"
+web 'web missing 404 {"what":"order"}' "a case the host's class leaves to Plasm is answered as Plasm does"
+web 'web invalid 422 {"errors":{"customer":["is required"]}}' "Invalid as the host's class answers it"
+web 'web added 201 {"id":"01900000-0000-7000-8000-000000000003","customer":"Edsger","note":null,"lines":[],"status":{"kind":"open"},"version":1}' "an add, through the host's class, 201"
+check 'grep -qxF "http answers Shop.Web.Answers" "$app/Web/seam.lock" && grep -qxF "seam.lock 2" "$app/Web/seam.lock"' "the web host's seam.lock names the class that answers, a format-2 lock"
+if diff -u "$work/web-jit.txt" "$work/web-native.txt"; then echo "seam-tool: the native web host prints what the runtime prints"; else echo "seam-tool: the native web host differs from the runtime"; failed=1; fi
+others=$(grep 'warning IL' "$work/web-native.log" | grep -v -E 'IL2104|IL3053' || true)
+if [ -n "$others" ]; then echo "seam-tool: the native web publish warns beyond FSharp.Core's two summary lines:"; printf '%s\n' "$others" | sed 's/\[.*//' | sort -u | head; failed=1; else echo "seam-tool: the native web publish warns only FSharp.Core's two summary lines"; fi
 exit $failed

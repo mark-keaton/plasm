@@ -57,6 +57,14 @@ let contractChanged (lock: string) (changes: string list) =
 /// and ContractChanged when the contract would change and must not.
 let run (o: Options) : Ran =
     let config = Config.read o.Config
+
+    match config.Answers with
+    | Some(answers, at) when not o.Http ->
+        Seam.failAt
+            "SEAM018"
+            at.Origin
+            $"SeamHttp names {answers}, but this project is not a web project, and the seam writes no HTTP in it"
+    | _ -> ()
     use reader = new Reader(config, o.References, o.Data, o.Namespace)
     let seam = reader.Read()
     let files = Emit.files seam o.Http

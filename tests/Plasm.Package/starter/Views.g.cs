@@ -50,3 +50,15 @@ public sealed class ConditionViewByKind() : ByKind(typeof(ConditionView),
     Tuple.Create("bookable", typeof(Bookable)),
     Tuple.Create("withdrawn", typeof(Withdrawn)),
 ]);
+
+/// The codes of Starter.Refusal, each Refused.Code its case gives.
+public static class RefusalCodes
+{
+    public const string WhoRequired = "WhoRequired";
+    public const string ReasonRequired = "ReasonRequired";
+    public const string EndsBeforeItStarts = "EndsBeforeItStarts";
+    public const string NotAvailable = "NotAvailable";
+    public const string AlreadyBooked = "AlreadyBooked";
+    public const string AlreadyOutOfService = "AlreadyOutOfService";
+    public const string AlreadyAvailable = "AlreadyAvailable";
+}

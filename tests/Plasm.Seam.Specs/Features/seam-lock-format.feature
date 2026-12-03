@@ -65,9 +65,9 @@ Feature: seam.lock's format is defined, read and written by one module, and vers
 
     Scenario: A lock of a newer format is refused, naming both versions
       Given the seam is written into the namespace Shop.Api
-      And seam.lock's version is 2
+      And seam.lock's version is 3
       When the seam is written into the namespace Shop.Api
-      Then the seam stops with SEAM021 at seam.lock(7,1): "seam.lock 2 is a format newer than this Plasm.Seam reads (1)"
+      Then the seam stops with SEAM021 at seam.lock(7,1): "seam.lock 3 is a format newer than this Plasm.Seam reads (2)"
 
   Rule: A line the format does not take is refused, naming it
 

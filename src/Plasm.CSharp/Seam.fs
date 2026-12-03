@@ -61,6 +61,17 @@ type SeamCaseAttribute(union: Type, case: string) =
     /// The JSON "kind"; the name in camel case when not given.
     member val Kind: string | null = null with get, set
 
+/// The class of the host's own that answers HTTP (seam-http-answers.feature):
+/// in a web project the seam writes IHttpAnswers, the static answers to each
+/// outcome's success and each of its cases, and every ToHttp calls this class,
+/// which implements it. Named once; without it, ToHttp answers as Plasm does
+/// (SeamHttpDefault).
+[<Sealed; AttributeUsage(AttributeTargets.Assembly, AllowMultiple = false); Conditional("PLASM_SEAM_CONFIG")>]
+type SeamHttpAttribute(answers: Type) =
+    inherit Attribute()
+    /// The class that answers.
+    member _.Answers = answers
+
 /// The host's own types (its request bodies) that the seam's JSON context
 /// lists beside the views.
 [<Sealed; AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true); Conditional("PLASM_SEAM_CONFIG")>]

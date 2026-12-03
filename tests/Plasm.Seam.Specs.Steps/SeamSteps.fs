@@ -179,6 +179,22 @@ type SeamSteps(p: SeamProject) =
         let lines = File.ReadAllLines p.Lock |> Array.map (fun l -> if l.StartsWith "seam.lock " then $"seam.lock {v}" else l)
         File.WriteAllText(p.Lock, String.Join("\n", lines) + "\n")
 
+    [<StepDefinition("^seam\\.lock is format (\\d+)$")>]
+    member _.IsFormat(v: int) =
+        ran () |> ignore
+        let first = File.ReadAllLines p.Lock |> Array.tryFind (fun l -> l.StartsWith "seam.lock ")
+
+        if first <> Some $"seam.lock {v}" then
+            fail $"seam.lock's version line is {first}"
+
+    [<StepDefinition("^seam\\.lock does not hold \"(.*)\"$")>]
+    member _.LockLacks(text: string) =
+        ran () |> ignore
+        let lock = File.ReadAllText(p.Lock)
+
+        if lock.Contains text then
+            fail $"seam.lock holds {text}:\n{lock}"
+
     [<StepDefinition("^seam\\.lock gains the line \"(.*)\" after \"(.*)\"$")>]
     member _.GainsLine(line: string, after: string) =
         ran () |> ignore

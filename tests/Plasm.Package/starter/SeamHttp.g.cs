@@ -25,6 +25,16 @@ public static class SeamHttp
     public static async Task<IResult> ToHttp<T>(this Task<AddResult<T>> outcome, Func<T, string> location) where T : notnull =>
         (await outcome).ToHttp(location);
 
+    /// AddResult: its value as `success` answers it, each case as above.
+    public static IResult ToHttp<T>(this AddResult<T> outcome, Func<T, IResult> success) where T : notnull => outcome switch
+    {
+        T x => success(x),
+        Invalid x => Results.BadRequest(x),
+    };
+
+    public static async Task<IResult> ToHttp<T>(this Task<AddResult<T>> outcome, Func<T, IResult> success) where T : notnull =>
+        (await outcome).ToHttp(success);
+
     /// FindResult: its value 200, Missing 404.
     public static IResult ToHttp<T>(this FindResult<T> outcome) where T : notnull => outcome switch
     {
@@ -34,6 +44,16 @@ public static class SeamHttp
 
     public static async Task<IResult> ToHttp<T>(this Task<FindResult<T>> outcome) where T : notnull =>
         (await outcome).ToHttp();
+
+    /// FindResult: its value as `success` answers it, each case as above.
+    public static IResult ToHttp<T>(this FindResult<T> outcome, Func<T, IResult> success) where T : notnull => outcome switch
+    {
+        T x => success(x),
+        Missing x => Results.NotFound(x),
+    };
+
+    public static async Task<IResult> ToHttp<T>(this Task<FindResult<T>> outcome, Func<T, IResult> success) where T : notnull =>
+        (await outcome).ToHttp(success);
 
     /// ChangeResult: its value 200, Missing 404, Refused 422, Stale 409, Invalid 400.
     public static IResult ToHttp<T>(this ChangeResult<T> outcome) where T : notnull => outcome switch
@@ -47,4 +67,17 @@ public static class SeamHttp
 
     public static async Task<IResult> ToHttp<T>(this Task<ChangeResult<T>> outcome) where T : notnull =>
         (await outcome).ToHttp();
+
+    /// ChangeResult: its value as `success` answers it, each case as above.
+    public static IResult ToHttp<T>(this ChangeResult<T> outcome, Func<T, IResult> success) where T : notnull => outcome switch
+    {
+        T x => success(x),
+        Missing x => Results.NotFound(x),
+        Refused x => Results.UnprocessableEntity(x),
+        Stale x => Results.Conflict(x),
+        Invalid x => Results.BadRequest(x),
+    };
+
+    public static async Task<IResult> ToHttp<T>(this Task<ChangeResult<T>> outcome, Func<T, IResult> success) where T : notnull =>
+        (await outcome).ToHttp(success);
 }

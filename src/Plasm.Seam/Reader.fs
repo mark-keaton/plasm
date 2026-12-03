@@ -294,7 +294,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
           Docs = Dictionary()
           Json = List()
           HostJson = List()
-          Edits = Dictionary() }
+          Edits = Dictionary()
+          Answers = config.Answers |> Option.map fst }
 
     // The F# doc comments, from the XML doc beside each data assembly (a data
     // project that writes one: GenerateDocumentationFile).

@@ -39,11 +39,20 @@ let model (seam: SeamModel) (http: bool) : LockFile.Lock =
                   [ for m in d.Members -> signature m ]
               )
           if http then
-              for s in seam.Shapes |> Seq.filter Emit.hasHttp do
-                  LockFile.Http(s.Name, [ for (cs, n) as c in s.Cases -> (if cs.IsNone then "value" else n), snd (Emit.status s c).Value ])
+              // The class that answers, when the host names one; else each
+              // outcome's statuses, Plasm's own (seam-http-answers.feature).
+              match seam.Answers with
+              | Some answers -> LockFile.Answers answers
+              | None ->
+                  for s in seam.Shapes |> Seq.filter Emit.hasHttp do
+                      LockFile.Http(s.Name, [ for (cs, n) as c in s.Cases -> (if cs.IsNone then "value" else n), snd (Emit.status s c).Value ])
           LockFile.Json [ for j in Seq.append seam.Json seam.HostJson -> Emit.short j ] ]
 
-    { Version = LockFile.Current; Sections = sections }
+    // The lowest format that can read it, so a lock 0.5.0's seam reads stays one.
+    let version =
+        if sections |> List.exists (function LockFile.Answers _ -> true | _ -> false) then LockFile.AnswersFormat else 1
+
+    { Version = version; Sections = sections }
 
 /// The lock's text, as the format writes it.
 let describe (seam: SeamModel) (http: bool) : string = LockFile.write (model seam http)
