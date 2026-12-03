@@ -31,7 +31,12 @@ type Cross =
       /// A view expression as a domain expression; None when the type is only ever returned.
       In: (string -> string) option
       /// Why In is None.
-      NoIn: string option }
+      NoIn: string option
+      /// A C# expression, of a value of the view that is not null, naming the
+      /// first null inside it that the domain type does not allow ("[1]",
+      /// "lines[1].part"), or null for none; None when nothing inside it can
+      /// be such a null.
+      Nulls: (string -> string) option }
 
     member c.CsFull = if c.Nullable then c.Cs + "?" else c.Cs
 

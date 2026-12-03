@@ -131,6 +131,32 @@ let private viewsFile (seam: SeamModel) =
 
 // ---- the mapping ----
 
+/// A name for a lambda's parameter in a null check, unique in its file.
+let mutable private nullNames = 0
+
+/// The check of a value of `c` at `e` (seam-nulls.feature): a C# expression
+/// naming the first null in it that the domain does not allow, "" for the
+/// value itself, or null; None when nothing can fail.
+let private nullCheck (c: Cross) (e: string) : string option =
+    let required = not c.Nullable && not c.ValueType
+
+    if not required && c.Nulls.IsNone then
+        None
+    else
+        let inside =
+            match c.Nulls with
+            | Some f ->
+                nullNames <- nullNames + 1
+                let y = $"n{nullNames}"
+                $"{y} => {f y}"
+            | None -> "null"
+
+        Some $"""SeamMap.Nulls({e}, {(if required then "true" else "false")}, {inside})"""
+
+/// A C# name as a problem's field names it: camel case.
+let private camelName (name: string) =
+    if name = "" then name else string (System.Char.ToLowerInvariant name.[0]) + name.Substring 1
+
 let private mapFile (seam: SeamModel) =
     let text =
         StringBuilder(
@@ -150,7 +176,24 @@ public static class SeamMap
         var list = new List<TOut>();
         foreach (var item in items) list.Add(view(item));
         return list.ToArray();
-    }"""
+    }
+
+    /// The first null in `value` that its F# type does not allow: "" for
+    /// `value` itself when `required`, the path of one inside it, or null.
+    public static string? Nulls<T>(T? value, bool required, Func<T, string?>? inside) where T : class =>
+        value is null ? (required ? "" : null) : inside?.Invoke(value);
+
+    /// The first null among `items` that their F# type does not allow, by its index.
+    public static string? NullsIn<T>(T?[] items, bool required, Func<T, string?>? inside) where T : class
+    {
+        for (var i = 0; i < items.Length; i++)
+            if (Nulls(items[i], required, inside) is { } at) return Named("[" + i + "]", at);
+        return null;
+    }
+
+    /// `at` inside `name`: tagList and [1] are tagList[1], lines[1] and part lines[1].part.
+    public static string? Named(string name, string? at) =>
+        at is null ? null : at.Length == 0 ? name : at[0] == '[' ? name + at : name + "." + at;"""
 
     for r in seam.Records do
         line ""
@@ -168,6 +211,24 @@ public static class SeamMap
             line ""
             line $"    public static {r.Domain} Domain(this {r.Name} value) => new("
             line ((fields |> List.map (fun f -> "        " + f) |> String.concat ",\n") + ");")
+
+            // Each null C# gives that the F# record does not allow, checked
+            // before F# is given it (seam-nulls.feature).
+            let checks =
+                r.Fields
+                |> Seq.choose (fun f ->
+                    nullCheck f.Cross $"value.{id' f.Name}"
+                    |> Option.map (fun c -> $"""Named("{camelName f.Name}", {c})"""))
+                |> List.ofSeq
+
+            line ""
+            line $"    /// The first null in `value` that {r.Display} does not allow, by its path, or null."
+
+            match checks with
+            | [] -> line $"    public static string? NullAt(this {r.Name} value) => null;"
+            | _ ->
+                line $"    public static string? NullAt(this {r.Name} value) =>"
+                line ((checks |> List.map (fun c -> "        " + c) |> String.concat " ??\n") + ";")
         | None -> ()
 
     for u in seam.Unions do
@@ -383,8 +444,60 @@ let private dataFile (seam: SeamModel) (data: DataClass) =
                 | Some r when awaited -> (r.Out $"(await {call})").Replace($"((await {call}))", $"(await {call})")
                 | Some r -> r.Out call
 
-            line $"    public {signature m false awaited} =>"
-            line $"        {body};"
+            // What C# gives, checked for a null the F# types do not allow
+            // before F# is called (seam-nulls.feature): a request record by
+            // its fields' paths, anything else by the parameter's name.
+            // What C# gives, checked for a null the F# types do not allow
+            // before F# is called (seam-nulls.feature): a request record by
+            // its fields' paths, anything else by the parameter's name. Each
+            // check a statement of its own, so that C# knows a record checked
+            // is not null after it.
+            let guards =
+                m.Parameters
+                |> List.collect (fun (n, c) ->
+                    let isRecord = seam.Records |> Seq.exists (fun r -> r.Name = c.Cs && r.Into.IsSome)
+
+                    match isRecord, c.Nulls with
+                    | true, Some f when not c.Nullable -> [ $"{id' n} is null", $"\"{n}\""; $"{f (id' n)} is {{ }} nulled", "nulled" ]
+                    | true, Some f -> [ $"{id' n} is {{ }} && {f (id' n)} is {{ }} nulled", "nulled" ]
+                    | _ ->
+                        nullCheck c (id' n)
+                        |> Option.map (fun check -> $"SeamMap.Named(\"{n}\", {check}) is {{ }} nulled", "nulled")
+                        |> Option.toList)
+                // A pattern's variable is the method's, so each check names its own.
+                |> List.mapi (fun i (test, path) ->
+                    if path = "nulled" then test.Replace(" nulled", $" nulled{i}"), $"nulled{i}" else test, path)
+
+            if guards.IsEmpty then
+                line $"    public {signature m false awaited} =>"
+                line $"        {body};"
+            else
+                // The outcome's Invalid when it has one, an ArgumentException when not.
+                let refusal (path: string) =
+                    m.Result
+                    |> Option.filter (fun r ->
+                        seam.Shapes
+                        |> Seq.exists (fun shape ->
+                            r.Cs.StartsWith(shape.Cs + "<")
+                            && shape.Cases |> List.exists (fun (_, case) -> case = "Invalid")))
+                    |> Option.map (fun r ->
+                        let value =
+                            $"new {r.Cs}(new global::Plasm.CSharp.Invalid([new global::Plasm.CSharp.FieldProblem({path}, \"is null\", global::Plasm.CSharp.ProblemKind.Rule)]))"
+
+                        match m.Returns with
+                        | TaskOf when not awaited -> $"return global::System.Threading.Tasks.Task.FromResult({value});"
+                        | ValueTaskOf when not awaited -> $"return new global::System.Threading.Tasks.ValueTask<{r.CsFull}>({value});"
+                        | _ -> $"return {value};")
+                    |> Option.defaultValue $"throw new global::System.ArgumentException({path} + \" is null, which {m.Name} does not take\");"
+
+                line $"    public {signature m false awaited}"
+                line "    {"
+
+                for test, path in guards do
+                    line $"        if ({test}) {refusal path}"
+
+                line (if m.Returns = Nothing then $"        {body};" else $"        return {body};")
+                line "    }"
 
     line "}"
     short (text.ToString())

@@ -79,6 +79,9 @@ let fsharp (name: string) (source: string) : Result<string, string> =
                    yield "--noframework"
                    yield "--nologo"
                    yield "--optimize+"
+                   // As a data project with <Nullable>enable</Nullable> compiles,
+                   // the Starter's among them: `string | null` says so to the seam.
+                   yield "--checknulls+"
                    yield "--doc:" + Path.ChangeExtension(dll, ".xml")
                    for r in references () do
                        yield $"-r:{r}"

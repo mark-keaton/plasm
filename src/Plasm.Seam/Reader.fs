@@ -406,7 +406,26 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
           Identity = true
           Out = id
           In = Some id
-          NoIn = None }
+          NoIn = None
+          Nulls = None }
+
+    /// The check of an array's elements: each that the domain does not let
+    /// be null, and what is inside each; None when neither can fail.
+    let nullsIn (c: Cross) : (string -> string) option =
+        let required = not c.Nullable && not c.ValueType
+
+        if not required && c.Nulls.IsNone then
+            None
+        else
+            Some(fun e ->
+                let inside =
+                    match c.Nulls with
+                    | Some f ->
+                        let y = nextName ()
+                        $"{y} => {f y}"
+                    | None -> "null"
+
+                $"""SeamMap.NullsIn({e}, {(if required then "true" else "false")}, {inside})""")
 
     let rec go (node: Node) (use': Use) (where: string) : Cross =
         let c = core node use' where
@@ -448,7 +467,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               Identity = c.Identity
               Out = if c.Identity then id else fun e -> $"({e} is {{ }} {v} ? ({c.Cs}?){c.Out v} : null)"
               In = c.In |> Option.map (fun into -> if c.Identity then id else fun e -> $"({e} is {{ }} {v} ? ({c.Domain}?){into v} : null)")
-              NoIn = c.NoIn }
+              NoIn = c.NoIn
+              Nulls = c.Nulls }
         elif Meta.is t (Meta.core + "FSharpOption`1") || Meta.is t (Meta.core + "FSharpValueOption`1") then
             let c = go node.Arguments[0] use' where
 
@@ -472,7 +492,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                 else
                     fun e -> $"""({e} is {{ }} {v} ? ({c.Cs}?){c.Out(v + ".Value")} : null)"""
               In = c.In |> Option.map (fun into e -> $"({e} is {{ }} {v} ? {domain}.Some({into v}) : {domain}.None)")
-              NoIn = c.NoIn }
+              NoIn = c.NoIn
+              Nulls = c.Nulls }
         elif Meta.is t (Meta.collections + "FSharpList`1") then
             many node node.Arguments[0] use' where "list"
         elif Meta.is t (Meta.collections + "FSharpSet`1") then
@@ -514,7 +535,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                   Identity = false
                   Out = fun e -> $"new {wrapper}({e})"
                   In = Some(fun e -> $"{e}.Inner")
-                  NoIn = None }
+                  NoIn = None
+                  Nulls = None }
             | _ ->
                 match known.TryGetValue t with
                 | true, seen -> seen
@@ -592,7 +614,10 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
             if into.IsNone then
                 Some(c.NoIn |> Option.defaultValue $"a {shape} of {c.Cs} is only returned")
             else
-                None }
+                None
+          // Each element that may not be null, and what is inside each
+          // (seam-nulls.feature).
+          Nulls = nullsIn c }
 
     and delegateOf (node: Node) (use': Use) (where: string) : Cross =
         let t = node.Type
@@ -637,7 +662,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                   Identity = false
                   Out = fun _ -> raise (cannot where t "a delegate is only a parameter")
                   In = Some(fun e -> $"""({String.concat ", " names}) => {e}({call})""")
-                  NoIn = None }
+                  NoIn = None
+                  Nulls = None }
 
     /// What a delegate answers: a plain type, or a Task of one.
     and answerOf (node: Node) (where: string) : Cross =
@@ -653,7 +679,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               Identity = inner.Identity
               Out = id
               In = Some id
-              NoIn = None }
+              NoIn = None
+              Nulls = None }
         else
             go node AsParameter where
 
@@ -702,7 +729,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               In = None
               NoIn =
                 Some
-                    $"{name} is a view of the record {Meta.display t}, and a view is only returned; take the record's parts as plain arguments" }
+                    $"{name} is a view of the record {Meta.display t}, and a view is only returned; take the record's parts as plain arguments"
+              Nulls = None }
 
         known[t] <- cross
 
@@ -827,10 +855,17 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                         Some(fun e ->
                             take ()
                             $"SeamMap.Domain({e})")
-                    NoIn = None }
+                    NoIn = None
+                    // Its fields, as SeamMap.NullAt checks them, written with
+                    // its mapping back (seam-nulls.feature).
+                    Nulls =
+                        Some(fun e ->
+                            take ()
+                            $"SeamMap.NullAt({e})") }
             else
                 { cross with
-                    NoIn = Some $"""{name} cannot be made from C#, so it cannot be a parameter: {String.concat "; " lacking}""" }
+                    NoIn = Some $"""{name} cannot be made from C#, so it cannot be a parameter: {String.concat "; " lacking}"""
+                    Nulls = None }
 
         known[t] <- crossed
         crossed
@@ -911,7 +946,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                   Identity = false
                   Out = fun e -> $"SeamMap.View({e})"
                   In = None
-                  NoIn = Some $"{name} is a view of the union {Meta.display t}, and a view is only returned; take plain arguments" }
+                  NoIn = Some $"{name} is a view of the union {Meta.display t}, and a view is only returned; take plain arguments"
+                  Nulls = None }
 
             known[t] <- cross
 
@@ -1019,7 +1055,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
           Identity = false
           Out = fun e -> $"SeamMap.View({e})"
           In = None
-          NoIn = Some "an outcome is only returned" }
+          NoIn = Some "an outcome is only returned"
+          Nulls = None }
 
     /// The domain's refusal, which C# is given as a Refused: an F# union with
     /// a public Message, each case's name its code.
@@ -1032,7 +1069,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               Identity = false
               Out = fun e -> $"SeamMap.Refusal({e})"
               In = None
-              NoIn = Some "a refusal is only returned" }
+              NoIn = Some "a refusal is only returned"
+              Nulls = None }
 
         if seam.Refusals |> Seq.exists (fun r -> r.Domain = Meta.csName t) then
             refusedCross
@@ -1135,7 +1173,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               Identity = false
               Out = fun e -> $"SeamMap.View({e})"
               In = None
-              NoIn = Some "an outcome is only returned" }
+              NoIn = Some "an outcome is only returned"
+              Nulls = None }
 
     let result (node: Node) (where: string) : Returns * Cross option =
         let t = node.Type
