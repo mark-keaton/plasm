@@ -48,6 +48,7 @@ features/round-trips.feature	*AWriteAndEachLevelOfLoadsIsOneRoundTripFeature*
 features/row-locks.feature	*ATransactionCanLockTheRowsItReadsFeature*
 features/composite-links.feature	*ALinkedListJoinsRecordsKeyedBySeveralPartsFeature*
 features/composite-references.feature	*AKeyOfSeveralPartsIsReferredToAndOwnsAsAKeyOfOneDoesFeature*
+features/key-part-references.feature	*ATypedIdInsideAKeyOfSeveralPartsIsAReferenceFeature*
 features/concurrency.feature	*ChangesAreCheckedAgainstWhatWasReadFeature*
 features/union-fields.feature	*AUnionWithFieldsIsStoredAcrossColumnsFeature*
 features/transaction-events.feature	*ATransactionsOwnCommandsAreReportedFeature*

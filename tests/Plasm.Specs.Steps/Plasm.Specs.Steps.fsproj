@@ -66,6 +66,7 @@
     <Compile Include="ArrayValueSteps.fs" />
     <Compile Include="CompositeKeySteps.fs" />
     <Compile Include="CompositeReferenceSteps.fs" />
+    <Compile Include="KeyPartReferenceSteps.fs" />
     <!-- After the steps whose models its scenarios use (arrays, enums, keys of several parts). -->
     <Compile Include="ProviderSteps.fs" />
     <Compile Include="ExactSteps.fs" />

@@ -392,6 +392,16 @@ let private conventional (schema: SchemaInfo) (f: DbFailure) =
               if fd.Name <> schema.Key.Name then
                   for _, l in fd.NestedReferences do
                       table, claim $"{table}_{l.Column}_fkey" [ l.Column ] fd.Name FieldErrorKind.ForeignKeyConstraint "does not exist"
+              else
+                  // A part of a key of several parts that refers to a record
+                  // is the part's, by its path (key-part-references.feature).
+                  match fd.Value with
+                  | Some v ->
+                      for part in v.Fields do
+                          if part.References.IsSome then
+                              let columns = part.Parts |> List.map (fun c -> c.Name)
+                              table, claim $"""{table}_{String.concat "_" columns}_fkey""" columns $"{fd.Name}.{part.Name}" FieldErrorKind.ForeignKeyConstraint "does not exist"
+                  | None -> ()
 
               table, claim (stem + "_check") [] fd.Name FieldErrorKind.CheckConstraint "is invalid" ]
 

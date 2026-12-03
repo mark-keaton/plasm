@@ -313,7 +313,16 @@ type Model internal (schemas: IReadOnlyDictionary<Type, SchemaInfo>, registered:
 
                   if f.Name <> s.Key.Name then
                       for path, leaf in f.NestedReferences do
-                          yield { Record = s.Type.Name; Field = path; Target = leaf.References.Value.Name } ]
+                          yield { Record = s.Type.Name; Field = path; Target = leaf.References.Value.Name }
+                  else
+                      // A key's parts that refer (key-part-references.feature).
+                      match f.Value with
+                      | Some v ->
+                          for part in v.Fields do
+                              match part.References with
+                              | Some target -> yield { Record = s.Type.Name; Field = $"{f.Name}.{part.Name}"; Target = target.Name }
+                              | None -> ()
+                      | None -> () ]
 
     /// The record types this model can persist.
     member _.Types = schemas.Keys |> Seq.toList
@@ -627,7 +636,9 @@ module Model =
     /// the field named Id is a record with no table, whose fields are the key's
     /// parts, none optional, each a scalar or another record's key (then a
     /// reference unless marked [<NotReference>]). A part's columns are the
-    /// table's own, by their own names, or as [<Column>] names them.
+    /// table's own, by their own names, or as [<Column>] names them. A scalar
+    /// part that is another record's typed id is a reference too, set once
+    /// every record's key is known (key-part-references.feature).
     let rec private keyLayout (scalars: IReadOnlyDictionary<Type, ScalarMapping>) (defs: IReadOnlyDictionary<Type, SchemaDef>) (owner: string) (t: Type) : Result<ValueLayout, string> =
         let shape = Shape.record t
         let props = shape.Fields
@@ -676,8 +687,6 @@ module Model =
                                 Index = i
                                 Value = Some nested
                                 References = if has typeof<NotReferenceAttribute> then None else Some keyed.Type })
-                    | None when has typeof<NotReferenceAttribute> ->
-                        Error $"{at} is marked NotReference, but only a part that is another record's key refers to a row"
                     | None when Reflection.isList ft || Result.isError (scalarMapping scalars ft) ->
                         Error $"{at} is a {name ft}: a part of a key is a scalar, or another record's key"
                     | None ->
@@ -1210,18 +1219,56 @@ module Model =
             |> List.choose (fun (t, owners) -> match owners with [ owner ] -> Some(t, owner) | _ -> None)
             |> dict
 
+        let article (name: string) = if "AEIOUaeiou".Contains name.[0] then "an" else "a"
+
         for t in List.ofSeq resolved.Keys do
             let s = resolved.[t]
+
+            // A key of several parts: each part of one column whose type is
+            // another record's typed id refers to that record, as a field of
+            // that type does, unless marked [<NotReference>]
+            // (key-part-references.feature). A part that is a key of several
+            // parts refers already (keyLayout).
+            let keyParts (key: FieldMap) =
+                match key.Value with
+                | Some v when key.Name = s.Key.Name ->
+                    // Through the shape keyLayout read the key with, which a
+                    // trimmed or native binary keeps (no lookup by name).
+                    let marked (part: FieldMap) =
+                        (Shape.record v.Type).Fields
+                        |> Array.exists (fun p -> p.Name = part.Name && p.GetCustomAttributes(typeof<NotReferenceAttribute>, true).Length > 0)
+
+                    let parts =
+                        v.Fields
+                        |> List.map (fun part ->
+                            match part.Value, part.Union with
+                            | None, None ->
+                                match keysOf.TryGetValue part.ScalarType, marked part with
+                                | (true, _), true -> part
+                                | (false, _), true ->
+                                    let name = Reflection.fsharpName part.ScalarType
+
+                                    errors.Add
+                                        { Record = t.Name
+                                          Property = Some $"{key.Name}.{part.Name}"
+                                          Message = $"is marked NotReference, but {article name} {name} refers to nothing already: only a part of a record's key type (a typed id) is a reference" }
+
+                                    part
+                                | (true, target), false -> { part with References = Some target }
+                                | (false, _), false -> part
+                            | _ -> part)
+
+                    { key with Value = Some { v with Fields = parts } }
+                | _ -> key
 
             for f in s.Fields do
                 if defs.[t].NotReference.Contains f.Name && not (keysOf.ContainsKey f.ScalarType) then
                     let name = Reflection.fsharpName f.ScalarType
-                    let article = if "AEIOUaeiou".Contains name.[0] then "an" else "a"
 
                     errors.Add
                         { Record = t.Name
                           Property = Some f.Name
-                          Message = $"is marked NotReference, but {article} {name} refers to nothing already: only a field of a record's key type (a typed id) is a reference" }
+                          Message = $"is marked NotReference, but {article name} {name} refers to nothing already: only a field of a record's key type (a typed id) is a reference" }
 
             let fields =
                 s.Fields
@@ -1245,7 +1292,7 @@ module Model =
                         if f.Composite && f.Name <> s.Key.Name && not (defs.[t].NotReference.Contains f.Name) then
                             refer f
                         else
-                            f)
+                            keyParts f)
 
             resolved.[t] <- { s with Fields = fields; Key = fields |> Array.find (fun f -> f.Name = s.Key.Name) }
 

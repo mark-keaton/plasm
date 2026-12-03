@@ -557,7 +557,8 @@ module internal SchemaCheck =
 
             // A reference to a key of several parts (composite-references.feature):
             // one foreign key over its columns, in order, to that table. A
-            // record's own key may hold such a reference as a part.
+            // record's own key may hold such a reference as a part, or a
+            // typed id, one column (key-part-references.feature).
             let compositeReferences =
                 [ for sc in schemas do
                       let candidates =
@@ -571,7 +572,7 @@ module internal SchemaCheck =
 
                       for f, path in candidates do
                           match f.References |> Option.bind (fun t -> model.Schemas.TryGetValue t |> function | true, r -> Some r | _ -> None) with
-                          | Some target when f.Composite -> yield sc.Name, path, sc.Table, f.Parts |> List.map (fun p -> p.Name), target
+                          | Some target when f.Composite || f.Name <> path -> yield sc.Name, path, sc.Table, f.Parts |> List.map (fun p -> p.Name), target
                           | _ -> ()
 
                   // A join table's side for a key of several parts

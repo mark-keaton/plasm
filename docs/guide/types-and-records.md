@@ -52,9 +52,12 @@ Its columns are the field's column followed by the key's parts, so
 `[<Column("project", "ticket_number")>]` names them, one name per part in the
 key record's order. An optional one stores every part, or none. A key record
 inside an Id is part of this record's key and a reference too, with the
-table's own columns for its parts, as every part of an Id has.
-`[<NotReference>]` says a field of a key type refers to no row, as for a typed
-id. A list of records holding the owner's key is owned, as for a key of one
+table's own columns for its parts, as every part of an Id has. So is a typed
+id inside an Id: a join table keyed by the two ids it joins,
+`{ Id: { Article: ArticleId; Person: PersonId } }`, has
+`primary key (article, person)` and a foreign key from each column to its
+record's table. `[<NotReference>]` says a field or a part of a key type refers
+to no row. A list of records holding the owner's key is owned, as for a key of one
 part; each level is loaded in one command, with the owners' keys sent as an
 array per part. An upsert, or an insert of the missing records, takes the
 whole key as its conflict target, every part. A linked list joins such
