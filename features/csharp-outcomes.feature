@@ -17,7 +17,9 @@ Feature: A C# host is given one of the cases an outcome can have
   RequestResult.map and ChangeResult.map make a view in F#. A transaction stops in the
   domain's terms with Stop: Stop.Missing, naming what is not there, or
   Stop.Refused, with the domain's refusal. A database that fails throws
-  UnavailableException. It depends on Plasm alone, so a host of either
+  UnavailableException; a mistake in the data layer's own code (a query
+  Plasm refuses to translate, a transaction misused) throws UsageException,
+  so that monitoring tells an outage from a bug. It depends on Plasm alone, so a host of either
   provider takes it, and an F# host need not. Each of Invalid's problems says
   its kind, for C# to switch on rather than read its message: Taken, a value
   another record has already (a unique field); MissingReference, a record
@@ -186,3 +188,15 @@ Feature: A C# host is given one of the cases an outcome can have
       Given the notes table is gone
       When C# renames "Groceries" to "Shopping"
       Then UnavailableException is thrown, naming the step that failed
+
+    Scenario: A database that cannot be reached throws UnavailableException
+      When C# reads every note from a database that cannot be reached
+      Then UnavailableException is thrown, naming the read of "Note", with the provider's exception inside
+
+  Rule: A mistake in the data layer's own code throws UsageException, not UnavailableException
+
+    Scenario: A bulk delete over an ordered query throws UsageException, and deletes nothing
+      Given the note "Groceries"
+      When C# deletes every note through a query ordered by title
+      Then UsageException is thrown, saying "ordering, take and skip have no meaning there"
+      And the note "Groceries" is still at version 1

@@ -65,22 +65,30 @@ module internal Keys =
 /// in F# with FindResult.map, ChangeResult.map and the others). A transaction stops in
 /// the domain's terms with Stop: Stop.Missing is the outcome's Missing,
 /// Stop.Refused its refusal. Plasm's failures are read here: a stale copy is
-/// Stale, the database's refusal of fields Invalid, and a database that fails
-/// throws UnavailableException.
+/// Stale, the database's refusal of fields Invalid, a database that fails
+/// throws UnavailableException, and a mistake in the data layer's own code
+/// (a query Plasm cannot translate, a transaction misused) UsageException.
 [<RequireQualifiedAccess>]
 module Outcome =
+    /// A read or a step that failed: the database's failure, or a row it
+    /// holds that the model cannot read, is UnavailableException; a query
+    /// Plasm cannot translate, or one expected to match one row that matched
+    /// several, is the data layer's mistake, UsageException.
     let private unavailable (what: string) (error: DbError) : 'a =
         match error with
         | DbError.Database failure -> raise (UnavailableException($"{what}: {failure.Message}", failure.Exception))
-        | other -> raise (UnavailableException($"{what}: {other}", null))
+        | DbError.Materialization _ -> raise (UnavailableException($"{what}: {error}", null))
+        | DbError.Translation _
+        | DbError.MoreThanOneRow -> raise (UsageException $"{what}: {error}")
 
-    /// A failure no outcome has a case for: the database's, or a transaction
-    /// that did what its outcome does not expect.
+    /// A failure no outcome has a case for: the database's, or the data
+    /// layer's own mistake, a transaction misused or one that did what its
+    /// outcome does not expect (UsageException).
     let private failed (error: TransactionError<'R>) (unexpected: string) : 'a =
         match error.Failure with
         | TxFailure.Failed e -> unavailable $"{error.Step.Action} failed" e
-        | TxFailure.Misused message -> raise (UnavailableException($"{error.Step.Action} was misused: {message}", null))
-        | _ -> raise (UnavailableException($"{error.Step.Action}: {unexpected}", null))
+        | TxFailure.Misused message -> raise (UsageException $"{error.Step.Action} was misused: {message}")
+        | _ -> raise (UsageException $"{error.Step.Action}: {unexpected}")
 
     let private stale (entity: string) (key: obj) : Stale = { What = entity; Key = Keys.text key }
 

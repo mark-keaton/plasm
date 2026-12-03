@@ -114,8 +114,9 @@ type CSharpOutcomeSteps(w: World) =
             try
                 let! value = outcome ()
                 w.Set("given", value)
-            with :? UnavailableException as e ->
-                w.Set("given", box e)
+            with
+            | :? UnavailableException as e -> w.Set("given", box e)
+            | :? UsageException as e -> w.Set("given", box e)
         }
         |> unit
 
@@ -188,6 +189,37 @@ type CSharpOutcomeSteps(w: World) =
             remember (ok r)
         }
         |> unit
+
+    [<StepDefinition("^C# reads every note from a database that cannot be reached$")>]
+    member _.ReadUnreachable() =
+        // Nothing listens on port 1, and no file can be made in a folder
+        // that is not there.
+        let provider =
+            match w.Db.Kind with
+            | Plasm.TestDomain.Database.PostgreSQL ->
+                Plasm.Postgres.Postgres.connect "Host=127.0.0.1;Port=1;Username=plasm;Password=plasm;Timeout=2" :> IProvider
+            | Plasm.TestDomain.Database.SQLite ->
+                let file = IO.Path.Combine(IO.Path.GetTempPath(), Guid.NewGuid().ToString(), "absent.db")
+                Plasm.Sqlite.Sqlite.connect $"Data Source={file};Mode=ReadWrite" :> IProvider
+
+        given (fun () ->
+            task {
+                let! r = Repo(Notes.model, provider).All(Notes.byTitle)
+                return box (Outcome.all r)
+            })
+
+    [<StepDefinition("^C# deletes every note through a query ordered by title$")>]
+    member _.DeleteOrdered() =
+        given (fun () ->
+            task {
+                let! r = repo().Transact(Tx.execute (Bulk.delete Notes.byTitle): Tx<_, unit>)
+                return (Outcome.added r).Value
+            })
+
+    [<StepDefinition("^UsageException is thrown, saying \"(.*)\"$")>]
+    member this.Usage(text: string) =
+        let e = this.Case<UsageException>()
+        check (e.Message.Contains text) e.Message
 
     [<StepDefinition("^C# reads the note \"(.*)\"$")>]
     member _.Read(title: string) =

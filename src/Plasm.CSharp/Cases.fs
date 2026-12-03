@@ -143,7 +143,19 @@ type Stop<'R> =
 /// Outcome's functions throw it; a data layer need not make one.
 type UnavailableException
     /// `message`, what was being done and why it failed ("reading notes:
-    /// ..."); `inner`, the provider's exception, or null when the failure is
-    /// Plasm's own (a transaction misused, an outcome with no case for it).
+    /// ..."); `inner`, the provider's exception, or null when there is none
+    /// (a row the model cannot read). A mistake in the data layer's own code
+    /// is UsageException instead.
     (message: string, inner: exn | null) =
     inherit Exception(message, inner)
+
+/// The data layer used Plasm in a way Plasm refuses, a mistake in its own
+/// code and not an outage: a query that cannot be translated (a bulk delete
+/// over an ordered query), a query expected to match one row that matched
+/// several, a transaction misused, or an outcome given a failure it has no
+/// case for. ASP.NET Core answers it with a 500, as UnavailableException;
+/// monitoring tells them apart. Outcome's functions throw it.
+type UsageException
+    /// `message`, what was being done and what Plasm refused.
+    (message: string) =
+    inherit Exception(message)
