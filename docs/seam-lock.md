@@ -95,6 +95,16 @@ A header's clauses come in the order the grammar gives them.
     Bookings: BookingView[]
     Note: string?
   ```
+  A field a change may leave out is an `Edit<T>` (Plasm.CSharp), in a record
+  taken from C# only: Keep when C# or the JSON leaves it out, Set when it is
+  given, null included. Its line is the field's C# type, as any field's is, so
+  a lock that has one is read by every version that reads records:
+  ```example record field-line field name cs-type
+  record UserChanges = Shop.UserChanges, and from C#
+    Username: Edit<string>
+    Bio: Edit<string?>
+    Source: string
+  ```
 - **union**: a C# union of an F# union. Each case line holds the case's C#
   name, its JSON kind, and its fields.
   ```example union case-line quoted

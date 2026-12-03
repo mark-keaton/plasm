@@ -293,7 +293,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
           Whats = Dictionary()
           Docs = Dictionary()
           Json = List()
-          HostJson = List() }
+          HostJson = List()
+          Edits = Dictionary() }
 
     // The F# doc comments, from the XML doc beside each data assembly (a data
     // project that writes one: GenerateDocumentationFile).
@@ -409,6 +410,13 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
           NoIn = None
           Nulls = None }
 
+    /// Each view that holds an Edit, by its C# name, with the field that does
+    /// (Shop.Draft.Title): an Edit is only given (seam-edits.feature).
+    let editful = Dictionary<string, string>()
+
+    /// A C# type without its arrays and nullable marks: the view it is of.
+    let viewOf (cs: string) = cs.Replace("[]", "").TrimEnd('?')
+
     /// The check of an array's elements: each that the domain does not let
     /// be null, and what is inside each; None when neither can fail.
     let nullsIn (c: Cross) : (string -> string) option =
@@ -429,6 +437,13 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
 
     let rec go (node: Node) (use': Use) (where: string) : Cross =
         let c = core node use' where
+
+        match use', editful.TryGetValue(viewOf c.Cs) with
+        | AsResult, (true, field) ->
+            Seam.fail
+                "SEAM015"
+                $"{where}: {Meta.display node.Type} holds an Edit ({field}), and an Edit is only given, a field of a request a change takes"
+        | _ -> ()
 
         if node.Null <> 2uy || c.Nullable || c.ValueType || node.Type.IsGenericParameter then
             c
@@ -456,6 +471,8 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
             same (Meta.csName t) true
         elif t.IsArray then
             many node node.Arguments[0] use' where "array"
+        elif Meta.is t "Plasm.CSharp.Edit`1" then
+            edit node use' where
         elif Meta.is t "System.Nullable`1" then
             let c = go node.Arguments[0] use' where
             let v = nextName ()
@@ -470,6 +487,9 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
               NoIn = c.NoIn
               Nulls = c.Nulls }
         elif Meta.is t (Meta.core + "FSharpOption`1") || Meta.is t (Meta.core + "FSharpValueOption`1") then
+            if Meta.is node.Arguments[0].Type "Plasm.CSharp.Edit`1" then
+                Seam.fail "SEAM017" $"{where}: an option of an Edit would be one more way to leave the field out: take the Edit alone"
+
             let c = go node.Arguments[0] use' where
 
             if c.Nullable then
@@ -575,6 +595,61 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
                                  else
                                      "it is an F# class, module or exception, not a record or a union")
                         )
+
+    /// A request's field that a change may leave out (seam-edits.feature):
+    /// the same Edit in C#, of the view of what it holds.
+    and edit (node: Node) (use': Use) (where: string) : Cross =
+        let inner = node.Arguments[0]
+
+        if Meta.is inner.Type "Plasm.CSharp.Edit`1" then
+            Seam.fail "SEAM017" $"{where}: an Edit of an Edit says nothing one Edit does not"
+
+        if use' = AsResult then
+            Seam.fail "SEAM015" $"{where}: an Edit is only given, a field of a request a change takes"
+
+        let c = go inner use' where
+
+        if use' = AsParameter then
+            Seam.fail "SEAM016" $"{where}: an Edit is a field of a request record, where JSON can leave it out; take {c.CsFull}, or a record with the Edit"
+
+        let cs = $"Edit<{c.CsFull}>"
+        let domain = $"global::Plasm.CSharp.Edit<{c.Domain}>"
+        // What typeof names: a reference type without its nullable mark.
+        let closed = if c.ValueType then c.CsFull else c.Cs
+        seam.Edits[cs] <- closed
+        json.Add closed |> ignore
+
+        { Cs = cs
+          Domain = domain
+          Nullable = false
+          ValueType = true
+          Identity = c.Identity
+          Out =
+            if c.Identity then
+                id
+            else
+                fun e ->
+                    let value = c.Out(e + ".Value")
+                    $"({e}.IsGiven ? {cs}.Set({value}) : {cs}.Keep)"
+          In =
+            c.In
+            |> Option.map (fun into ->
+                if c.Identity then
+                    id
+                else
+                    fun e ->
+                        let value = into (e + ".Value")
+                        $"({e}.IsGiven ? {domain}.Set({value}) : {domain}.Keep)")
+          NoIn = c.NoIn
+          // Only what is given is checked: a null where 'T may not be null is
+          // Invalid on the field (seam-nulls.feature).
+          Nulls =
+            match NullCheck.check nextName c "v" with
+            | None -> None
+            | Some _ ->
+                Some(fun e ->
+                    let check = (NullCheck.check nextName c (e + ".Value")).Value
+                    $"({e}.IsGiven ? {check} : null)") }
 
     and many (node: Node) (element: Node) (use': Use) (where: string) (shape: string) : Cross =
         let c = go element use' where
@@ -827,6 +902,20 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
 
         if fields.Count = 0 then
             Seam.failAt "SEAM003" (view |> Option.bind _.At.Origin) $"{Meta.display t}'s view {name} would have no field left"
+
+        // A view holding an Edit, at any depth, is only given (seam-edits.feature).
+        match
+            fields
+            |> Seq.tryPick (fun f ->
+                if seam.Edits.ContainsKey f.Cross.Cs then
+                    Some $"{Meta.display t}.{f.Member}"
+                else
+                    match editful.TryGetValue(viewOf f.Cross.Cs) with
+                    | true, inner -> Some inner
+                    | _ -> None)
+        with
+        | Some field -> editful[name] <- field
+        | None -> ()
 
         // Made from C#: every field of the record, in its order, from the view.
         let recordNames = recordFields |> Array.map (fun (_, p) -> p.Name)

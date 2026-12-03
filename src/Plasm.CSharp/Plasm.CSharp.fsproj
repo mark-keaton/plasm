@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Cases.fs" />
+    <Compile Include="Edit.fs" />
     <Compile Include="Outcome.fs" />
     <Compile Include="ByKind.fs" />
     <Compile Include="Store.fs" />

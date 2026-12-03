@@ -177,6 +177,9 @@ expect 'all [{"id":"01900000-0000-7000-8000-000000000001","customer":"Ada","note
 expect 'added {"id":"01900000-0000-7000-8000-000000000003","customer":"Edsger","note":null,"lines":[],"status":{"kind":"open"},"version":1}' "a C# null is an F# None, and a case without fields is its kind alone"
 expect 'invalid {"problems":[{"field":"customer","message":"is required","kind":"rule"}]}' "Invalid crosses as it is, each problem with its kind"
 expect 'read back: cancelled lost' "a union is read back by its kind"
+expect 'changed {} Ada, by the door' "a change whose JSON leaves its fields out keeps them (Edit)"
+expect 'changed {"note":null} Ada, no note' "a field sent as null where it may be is Set None"
+expect 'changed {"customer":null} invalid customer' "a field sent as null where it may not be is Invalid on the field"
 if diff -u "$work/jit.txt" "$work/native.txt"; then echo "seam-tool: the native host prints what the runtime prints"; else echo "seam-tool: the native host differs from the runtime"; failed=1; fi
 others=$(grep 'warning IL' "$work/native.log" | grep -v -E 'IL2104|IL3053' || true)
 if [ -n "$others" ]; then echo "seam-tool: the native publish warns beyond FSharp.Core's two summary lines:"; printf '%s\n' "$others" | sed 's/\[.*//' | sort -u | head; failed=1; else echo "seam-tool: the native publish warns only FSharp.Core's two summary lines"; fi

@@ -35,3 +35,12 @@ Console.WriteLine("read back: " + back switch
     Shipped s => "shipped " + s.At,
     Cancelled c => "cancelled " + c.Reason,
 });
+// A change whose JSON leaves a field out, sends one as null, or sends null
+// where it may not be: Keep, Set None, Invalid.
+foreach (var body in new[] { """{}""", """{"note":null}""", """{"customer":null}""" })
+    Console.WriteLine("changed " + body + " " + await orders.ChangeAsync(JsonSerializer.Deserialize(body, SeamJson.Default.OrderChanges)!, default) switch
+    {
+        OrderView o => o.Customer + ", " + (o.Note ?? "no note"),
+        Invalid i => "invalid " + i.Problems[0].Field,
+        Missing or Stale or Refused => "other",
+    });

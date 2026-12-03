@@ -101,7 +101,16 @@ let private viewsFile (seam: SeamModel) =
         line ""
         summary seam line "" $"T:{r.Display}" [ $"{r.Display}, as C# sees it." ]
         paramDocs seam line r.Display r.Fields
-        line $"public sealed record {r.Name}({parameters (fieldList r.Fields) String.Empty});"
+        // An Edit is last and optional, so that C# and JSON may leave it out
+        // (seam-edits.feature), with its JSON converter.
+        let edits, rest = r.Fields |> List.ofSeq |> List.partition (fun f -> seam.Edits.ContainsKey f.Cross.Cs)
+
+        let editList =
+            edits
+            |> List.map (fun f ->
+                $"[property: JsonConverter(typeof(EditJson<{seam.Edits[f.Cross.Cs]}>))] {f.Cross.CsFull} {id' f.Name} = default")
+
+        line $"public sealed record {r.Name}({parameters (fieldList rest @ editList) String.Empty});"
 
     for u in seam.Unions do
         for c in u.Cases do
@@ -138,20 +147,12 @@ let mutable private nullNames = 0
 /// naming the first null in it that the domain does not allow, "" for the
 /// value itself, or null; None when nothing can fail.
 let private nullCheck (c: Cross) (e: string) : string option =
-    let required = not c.Nullable && not c.ValueType
-
-    if not required && c.Nulls.IsNone then
-        None
-    else
-        let inside =
-            match c.Nulls with
-            | Some f ->
-                nullNames <- nullNames + 1
-                let y = $"n{nullNames}"
-                $"{y} => {f y}"
-            | None -> "null"
-
-        Some $"""SeamMap.Nulls({e}, {(if required then "true" else "false")}, {inside})"""
+    NullCheck.check
+        (fun () ->
+            nullNames <- nullNames + 1
+            $"n{nullNames}")
+        c
+        e
 
 /// A C# name as a problem's field names it: camel case.
 let private camelName (name: string) =

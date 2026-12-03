@@ -22,6 +22,10 @@ type Order =
       Status: Status
       Version: int }
 
+/// A change of an order: each field kept when it is left out, the note
+/// cleared when it is sent as null.
+type OrderChanges = { Customer: Edit<string>; Note: Edit<string option> }
+
 /// What the host calls. It keeps its orders in memory: the seam is what is checked.
 [<Sealed>]
 type Orders() =
@@ -62,3 +66,15 @@ type Orders() =
                       Version = 1 }
                 )
             )
+
+    member _.ChangeAsync(changes: OrderChanges, cancellationToken: CancellationToken) : Task<ChangeResult<Order>> =
+        let o = orders.Head
+
+        Task.FromResult(
+            ChangeResult<Order>(
+                { o with
+                    Customer = changes.Customer |> Edit.orKeep o.Customer
+                    Note = changes.Note |> Edit.orKeep o.Note
+                    Version = o.Version + 1 }
+            )
+        )

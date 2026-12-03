@@ -42,6 +42,30 @@ type Cross =
 
 type Field = { Name: string; Member: string; Cross: Cross }
 
+/// The checks of what C# gives for a null its F# type does not allow
+/// (seam-nulls.feature).
+module NullCheck =
+    /// The check of a value of `c` at `e`: a C# expression naming the first
+    /// null in it that the domain does not allow, "" for the value itself, or
+    /// null; None when nothing can fail. `fresh` names a lambda's parameter.
+    let check (fresh: unit -> string) (c: Cross) (e: string) : string option =
+        let required = not c.Nullable && not c.ValueType
+
+        if c.ValueType then
+            // Never null itself: only what is inside it (an Edit's value).
+            c.Nulls |> Option.map (fun f -> f e)
+        elif not required && c.Nulls.IsNone then
+            None
+        else
+            let inside =
+                match c.Nulls with
+                | Some f ->
+                    let y = fresh ()
+                    $"{y} => {f y}"
+                | None -> "null"
+
+            Some $"""SeamMap.Nulls({e}, {(if required then "true" else "false")}, {inside})"""
+
 type RecordView =
     { Name: string
       Domain: string
@@ -133,4 +157,7 @@ type SeamModel =
       /// Every type the JSON context lists, as C# spells it.
       Json: List<string>
       /// The host's own types it lists too, as Seam.cs writes them.
-      HostJson: List<string> }
+      HostJson: List<string>
+      /// Each Edit a request takes (Edit<string?>), and the type its JSON
+      /// converter is closed over (EditJson<string>): what typeof can name.
+      Edits: Dictionary<string, string> }
