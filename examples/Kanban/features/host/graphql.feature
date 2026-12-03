@@ -9,8 +9,13 @@ Feature: Kanban's cards over GraphQL, filtered and ordered by the database
   talks to it over HTTP, on a database of its own, and reads the SQL it logs
   (docs/hotchocolate.md).
 
+  # The host sends a card in progress for longer than Card.staleAfter (14
+  # days) back to the backlog when it starts: its clock is pinned a day after
+  # the cards were made, so that "Build it" stays in progress whatever day the
+  # scenarios run (fixtures.feature).
   Background:
-    Given the host serves a migrated database
+    Given the host's clock starts at "2026-11-19T09:00:00Z"
+    And the host serves a migrated database
     And board "alpha" has the cards:
       | title          | stage   | assignee | version | created              |
       | Write the spec | backlog |          | 1       | 2026-11-18T09:00:00Z |
