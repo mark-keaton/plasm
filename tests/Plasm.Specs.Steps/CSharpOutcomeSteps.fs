@@ -26,8 +26,17 @@ type NoteRefusal =
         match r with
         | TitleTaken title -> $"a note is already called {title}"
 
+type CommentId = CommentId of Guid
+
+/// A comment on a note: Note refers to it.
+[<Table "seam_note_comments">]
+type Comment = { Id: CommentId; Note: NoteId; Body: string }
+
 module Notes =
     let model = Model.buildOrFail [] [ typeof<Note> ]
+
+    /// Notes and their comments.
+    let withComments = Model.buildOrFail [] [ typeof<Note>; typeof<Comment> ]
 
     let byId =
         Query.prepare (fun (id: Arg<NoteId>) -> plasm { for n in tableOf<Note> do where (n.Id = id.Value) })
@@ -298,6 +307,23 @@ type CSharpOutcomeSteps(w: World) =
                 return (Outcome.added r |> AddResult.map Notes.view).Value
             })
 
+    [<StepDefinition("^comments on notes, each naming its note$")>]
+    member _.Comments() =
+        task {
+            let! _ = w.Db.Exec("drop table if exists seam_note_comments; drop table if exists seam_notes; " + Repo(Notes.withComments, w.Db.Provider).Ddl())
+            w.Set("commentsRepo", w.Db.RepoWith(model = Notes.withComments))
+        }
+        |> unit
+
+    [<StepDefinition("^C# adds a comment on a note that is not there$")>]
+    member _.AddComment() =
+        given (fun () ->
+            task {
+                let comment = { Id = CommentId(Guid.CreateVersion7()); Note = NoteId(Guid.CreateVersion7()); Body = "first" }
+                let! r = w.Get<Repo>("commentsRepo").Transact(Tx.insert comment: Tx<_, unit>)
+                return (Outcome.added r).Value
+            })
+
     [<StepDefinition("^C# adds a note whose title the domain refuses$")>]
     member _.AddRefused() =
         // The domain's check, before the database: an empty title is no title.
@@ -385,10 +411,10 @@ type CSharpOutcomeSteps(w: World) =
         let s = this.Case<Stale>()
         equal ("Issue", [| a; b |]) (s.What, s.Key) "what is stale, and its key's parts"
 
-    [<StepDefinition("^it is given Invalid, with the field \"(.*)\" and \"(.*)\"$")>]
-    member this.Invalid(field: string, message: string) =
+    [<StepDefinition("^it is given Invalid, with the field \"(.*)\" and \"(.*)\", of the kind (\\w+)$")>]
+    member this.Invalid(field: string, message: string, kind: string) =
         let i = this.Case<Invalid>()
-        equal [| { Field = field; Message = message } |] i.Problems "the problems"
+        equal [| { Field = field; Message = message; Kind = Enum.Parse<ProblemKind> kind } |] i.Problems "the problems"
 
     [<StepDefinition("^UnavailableException is thrown, naming the read, with the provider's exception inside$")>]
     member this.UnavailableRead() =

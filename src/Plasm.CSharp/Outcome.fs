@@ -14,24 +14,27 @@ module Invalid =
         |> Array.map (fun p -> if p = "" then p else string (Char.ToLowerInvariant p.[0]) + p.Substring 1)
         |> String.concat "."
 
-    /// One field that was not valid, and why: input refused before the database.
+    /// One field that was not valid, and why: input refused before the
+    /// database, a rule broken (ProblemKind.Rule).
     let field (field: string) (message: string) : Invalid =
-        { Problems = [| { Field = field; Message = message } |] }
+        { Problems = [| { Field = field; Message = message; Kind = ProblemKind.Rule } |] }
 
-    /// Fields that were not valid, each with why, in the order given.
+    /// Fields that were not valid, each with why, in the order given, each a
+    /// rule broken (ProblemKind.Rule).
     let fields (problems: (string * string) seq) : Invalid =
-        { Problems = [| for field, message in problems -> { Field = field; Message = message } |] }
+        { Problems = [| for field, message in problems -> { Field = field; Message = message; Kind = ProblemKind.Rule } |] }
 
     /// What the database refused, field by field (TxFailure.InvalidChanges):
-    /// each field in camel case; a duplicate of a unique field "is already taken".
+    /// each field in camel case. A duplicate of a unique field "is already
+    /// taken", ProblemKind.Taken; a reference to a record that does not exist
+    /// is ProblemKind.MissingReference; any other, a check, ProblemKind.Rule.
     let ofErrors (errors: FieldError list) : Invalid =
         { Problems =
             [| for e in errors ->
-                   { Field = camel e.Field
-                     Message =
-                       match e.Kind with
-                       | FieldErrorKind.UniqueConstraint _ -> "is already taken"
-                       | _ -> e.Message } |] }
+                   match e.Kind with
+                   | FieldErrorKind.UniqueConstraint _ -> { Field = camel e.Field; Message = "is already taken"; Kind = ProblemKind.Taken }
+                   | FieldErrorKind.ForeignKeyConstraint _ -> { Field = camel e.Field; Message = e.Message; Kind = ProblemKind.MissingReference }
+                   | _ -> { Field = camel e.Field; Message = e.Message; Kind = ProblemKind.Rule } |] }
 
 /// A key's parts as text: a typed id unwrapped, through the shape Plasm reads
 /// it with (so natively too), a key of several parts field by field.

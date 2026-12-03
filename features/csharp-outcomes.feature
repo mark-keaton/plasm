@@ -18,9 +18,13 @@ Feature: A C# host is given one of the cases an outcome can have
   domain's terms with Stop: Stop.Missing, naming what is not there, or
   Stop.Refused, with the domain's refusal. A database that fails throws
   UnavailableException. It depends on Plasm alone, so a host of either
-  provider takes it, and an F# host need not.
+  provider takes it, and an F# host need not. Each of Invalid's problems says
+  its kind, for C# to switch on rather than read its message: Taken, a value
+  another record has already (a unique field); MissingReference, a record
+  named that does not exist; Rule, any other rule or check broken.
 
   # Note = { Id: NoteId; [<Unique>] Title: string; [<Version>] Version: int }
+  # Comment = { Id: CommentId; Note: NoteId; Body: string }
   # NoteView = { Id: Guid; Title: string; Version: int }
   # A note's transaction stops with Stop<NoteRefusal>: Stop.Missing "note",
   # or Stop.Refused (TitleTaken title), whose Message is the rules' words.
@@ -85,7 +89,7 @@ Feature: A C# host is given one of the cases an outcome can have
     Scenario: A change the database refuses is Invalid, each field as C# names it
       Given the notes "Groceries" and "Errands"
       When C# renames "Errands" to "Groceries"
-      Then it is given Invalid, with the field "title" and "is already taken"
+      Then it is given Invalid, with the field "title" and "is already taken", of the kind Taken
 
   Rule: A change is one call: the record as the caller saw it, the rule's decision, the write
 
@@ -119,18 +123,23 @@ Feature: A C# host is given one of the cases an outcome can have
     Scenario: An add the database refuses is Invalid
       Given the note "Groceries"
       When C# adds the note "Groceries"
-      Then it is given Invalid, with the field "title" and "is already taken"
+      Then it is given Invalid, with the field "title" and "is already taken", of the kind Taken
 
     Scenario: Input refused before the database is Invalid, by its field
       When C# adds a note whose title the domain refuses
-      Then it is given Invalid, with the field "title" and "is empty"
+      Then it is given Invalid, with the field "title" and "is empty", of the kind Rule
+
+    Scenario: An add naming a record that does not exist is Invalid, of the kind MissingReference
+      Given comments on notes, each naming its note
+      When C# adds a comment on a note that is not there
+      Then it is given Invalid, with the field "note" and "does not exist", of the kind MissingReference
 
   Rule: A request answered is the value, Missing or Invalid
 
     Scenario: A request whose input the rules refuse with Stop.Refused is answered Invalid
       Given the note "Groceries"
       When C# renames "Groceries" to "Groceries", as a request answered
-      Then it is given Invalid, with the field "title" and "is already Groceries"
+      Then it is given Invalid, with the field "title" and "is already Groceries", of the kind Rule
 
     Scenario: A request whose record is gone is answered Missing
       When C# renames a note that is not there, as a request answered
@@ -139,7 +148,7 @@ Feature: A C# host is given one of the cases an outcome can have
     Scenario: A request whose input the database refuses is answered Invalid
       Given the notes "Groceries" and "Errands"
       When C# renames "Errands" to "Groceries", as a request answered
-      Then it is given Invalid, with the field "title" and "is already taken"
+      Then it is given Invalid, with the field "title" and "is already taken", of the kind Taken
 
   Rule: An outcome's record is made a view in F# with its map
 

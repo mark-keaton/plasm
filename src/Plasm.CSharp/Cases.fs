@@ -7,6 +7,8 @@ namespace Plasm.CSharp
 
 open System
 open System.Runtime.CompilerServices
+open System.Text.Json
+open System.Text.Json.Serialization
 
 /// The caller's copy is older than the stored record, or the record is gone
 /// since it was read: the record type, and its key's parts as text in key
@@ -16,8 +18,31 @@ type Stale = { What: string; Key: string[] }
 /// The rules refused: the reason's name, and why in the rules' own words.
 type Refused = { Code: string; Message: string }
 
-/// A field of the input that was not valid, named as C# names it (camel case), and why.
-type FieldProblem = { Field: string; Message: string }
+/// What kind of problem a field has, for C# to switch on rather than read
+/// its message: the input broke a rule, its value is another record's
+/// already, or it names a record that does not exist. Its JSON is the
+/// member's name in camel case ("taken").
+[<JsonConverter(typeof<ProblemKindJson>)>]
+type ProblemKind =
+    /// The input broke a rule: the domain's own check (Invalid.field), or a
+    /// check the database holds.
+    | Rule = 0
+    /// Another record has the value already: a field marked [<Unique>], or
+    /// unique within others.
+    | Taken = 1
+    /// The value names a record that does not exist: a typed id, a reference.
+    | MissingReference = 2
+
+/// ProblemKind's JSON, the member's name in camel case.
+and ProblemKindJson() =
+    inherit JsonStringEnumConverter<ProblemKind>(JsonNamingPolicy.CamelCase)
+
+/// A field of the input that was not valid, named as C# names it (camel
+/// case), why, and what kind of problem it is.
+type FieldProblem =
+    { Field: string
+      Message: string
+      Kind: ProblemKind }
 
 /// Input that was not valid, each field with why.
 type Invalid = { Problems: FieldProblem[] }

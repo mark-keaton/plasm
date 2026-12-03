@@ -97,7 +97,7 @@ need not take it). It holds:
 - the cases: `Missing { What }`, `Refused { Code; Message }`,
   `Stale { What; Key }` (the record type, and its key's parts as text in key
   order: one for a typed id, one per field of a key of several, so a part
-  holding a "/" is still one part), `FieldProblem { Field; Message }` and
+  holding a "/" is still one part), `FieldProblem { Field; Message; Kind }` (`Kind` a `ProblemKind`: `Rule`, `Taken` or `MissingReference`) and
   `Invalid { Problems }`;
 - the unions of them, each with only the cases its kind of call can have:
   - **a read that can miss returns `FindResult<'T>`**: the value, or `Missing`

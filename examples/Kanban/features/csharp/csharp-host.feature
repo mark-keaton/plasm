@@ -66,12 +66,12 @@ Feature: Kanban served by a C# host
     Scenario: Input the domain cannot make values of is refused field by field
       When I add a card titled "  " to board "alpha"
       Then the answer is 400
-      And the answer's JSON is {"problems":[{"field":"title","message":"is required"}]}
+      And the answer's JSON is {"problems":[{"field":"title","message":"is required","kind":"rule"}]}
 
     Scenario: A slug another board has is refused as that field's error
       When I create board "alpha" named "Again" allowing 3 cards in progress
       Then the answer is 400
-      And the answer's JSON is {"problems":[{"field":"slug","message":"is already taken"}]}
+      And the answer's JSON is {"problems":[{"field":"slug","message":"is already taken","kind":"taken"}]}
 
     Scenario: A card added to a board no one has is not found
       When I add a card titled "Lost" to board "nope"

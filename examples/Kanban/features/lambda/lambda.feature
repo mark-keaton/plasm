@@ -60,11 +60,11 @@ Feature: Kanban as a Lambda function in C#
 
     Scenario: A title the domain cannot make a value of is invalid
       When I invoke it with {"call":"addCard","board":"alpha","title":"  "}
-      Then it answers {"invalid":{"problems":[{"field":"title","message":"is required"}]}}
+      Then it answers {"invalid":{"problems":[{"field":"title","message":"is required","kind":"rule"}]}}
 
     Scenario: A slug another board has is invalid
       When I invoke it with {"call":"createBoard","slug":"alpha","name":"Again","wipLimit":3}
-      Then it answers {"invalid":{"problems":[{"field":"slug","message":"is already taken"}]}}
+      Then it answers {"invalid":{"problems":[{"field":"slug","message":"is already taken","kind":"taken"}]}}
 
   Rule: Nothing null crosses to F#
 
