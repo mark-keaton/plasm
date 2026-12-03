@@ -147,6 +147,16 @@ A constraint with PostgreSQL's default name is that field's error:
         | other -> show "unexpected" other
 ```
 
+A delete of a record another record's field still refers to fails the same
+way, as that field's error (`FieldErrorKind.Referenced`): an article with a
+comment gives `Comment.Article`, "Comment.Article still refers to this
+Article: delete them first, in the same transaction". Plasm writes no ON
+DELETE CASCADE, so a transaction deletes what refers to the record first
+(`Tx.execute (Bulk.delete ...)`), then the record. `Bulk.delete` fails the
+same way. PostgreSQL names the constraint, so the one reference is named;
+SQLite names its table and columns, except where a trigger on the table
+hides them, and then every reference to the record is named.
+
 And a stale copy is a conflict:
 
 <!-- from: examples/Plasm.Examples/Program.fs -->

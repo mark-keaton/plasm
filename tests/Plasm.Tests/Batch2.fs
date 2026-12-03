@@ -155,16 +155,19 @@ let ``a bulk update can clear an optional field and filter through a relationshi
     }
 
 [<Fact>]
-let ``a bulk delete blocked by a foreign key is a classified failure`` () =
+let ``a bulk delete blocked by a foreign key names the field that still refers to the rows`` () =
     task {
         use! db = freshDefault ()
         let! o = Seed.order db None "draft" 1m (Seed.at 1)
         let! _ = Seed.payment db o 1m "pending" (Seed.at 1)
         let! r = db.Repo.Transact(Tx.execute (Bulk.delete (Query.from (tableOf<Order>))): Tx<_, unit>)
 
+        // The field of the record that still refers to them (delete-referenced.feature).
         match r with
-        | Error { Failure = TxFailure.Failed(DbError.Database f) } -> Assert.Equal(DbFailureKind.ForeignKeyViolation, f.Kind)
-        | other -> failwithf "expected a foreign key violation, got %A" other
+        | Error { Failure = TxFailure.InvalidChanges("Order", [ e ]) } ->
+            Assert.Equal("Payment.OrderId", e.Field)
+            Assert.Equal(FieldErrorKind.Referenced "payments_order_id_fkey", e.Kind)
+        | other -> failwithf "expected the field that refers to the orders, got %A" other
     }
 
 [<Fact>]

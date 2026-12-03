@@ -63,6 +63,7 @@ type TransactionError<'E> =
                     | FieldErrorKind.UniqueConstraint n
                     | FieldErrorKind.ForeignKeyConstraint n
                     | FieldErrorKind.CheckConstraint n -> $"{f.Field} {f.Message} ({n})"
+                    | FieldErrorKind.Referenced n -> $"{f.Message} ({n})"
                     | _ -> $"{f.Field} {f.Message}"
 
                 let all = errors |> List.map named |> String.concat "; "
@@ -604,8 +605,32 @@ type Tx =
                         | DeleteAll(q, _) -> q.Args
                         | InsertAll _ -> [||]
 
-                    let! v = BulkExec.run { rt.Session with Args = args } rt.Model write.Def cmds
-                    return Ok(write.Finish v)
+                    match write.Def with
+                    | DeleteAll(q, _) ->
+                        // A row another record's field still refers to is that
+                        // field's error, as for Tx.delete (delete-referenced.feature).
+                        let! ran =
+                            task {
+                                try
+                                    let! v = BulkExec.run { rt.Session with Args = args } rt.Model write.Def cmds
+                                    return Choice1Of2 v
+                                with ex ->
+                                    return Choice2Of2 ex
+                            }
+
+                        match ran with
+                        | Choice1Of2 v -> return Ok(write.Finish v)
+                        | Choice2Of2(:? OperationCanceledException as ex) -> return Err.rethrow ex
+                        | Choice2Of2 ex ->
+                            match rt.Model.Schema q.Root, Driver.classify rt.Session.Provider ex with
+                            | Ok schema, Some failure ->
+                                match Writes.referencedBy rt.Model schema failure with
+                                | Some errors -> return Error(TxFailure.InvalidChanges(schema.Name, errors))
+                                | None -> return Err.rethrow ex
+                            | _ -> return Err.rethrow ex
+                    | _ ->
+                        let! v = BulkExec.run { rt.Session with Args = args } rt.Model write.Def cmds
+                        return Ok(write.Finish v)
             })
 
     /// Runs hand-written SQL as a step, reading rows as `'R` (see `Repo.Sql`).

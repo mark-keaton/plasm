@@ -409,6 +409,66 @@ let private conventional (schema: SchemaInfo) (f: DbFailure) =
     |> List.tryFind (fun (on, c) -> claimed on f c)
     |> Option.map (fun (_, c) -> c.Field, c.Kind, c.Says)
 
+/// The fields of other records that still refer to a record of `schema` a
+/// delete would remove, when `f` is the foreign key failure that stopped it
+/// (delete-referenced.feature): each as Record.Field (Comment.Article,
+/// Favorite.Id.Article, Card.Labels), with the name Plasm gives its foreign
+/// key. PostgreSQL names the constraint, which is one reference's; SQLite
+/// names the table and columns where it can, and where it names neither,
+/// every reference to the record is named. None when `f` is no foreign key
+/// failure, or names one that refers to nothing of `schema`.
+let referencedBy (model: Model) (schema: SchemaInfo) (f: DbFailure) : FieldError list option =
+    if f.Kind <> DbFailureKind.ForeignKeyViolation then
+        None
+    else
+        let bare (table: string) = table.Split('.') |> Array.last
+        let named (table: string) (columns: string list) = $"""{bare table}_{String.concat "_" columns}_fkey"""
+        let refers (r: Type option) = r = Some schema.Type
+
+        // (Record.Field, table, columns) of every reference to the record.
+        let candidates =
+            [ for sc in model.Schemas.Values do
+                  for fd in sc.Fields do
+                      if refers fd.References then
+                          let columns = if fd.Composite then fd.Parts |> List.map (fun p -> p.Name) else [ fd.Column ]
+                          yield $"{sc.Name}.{fd.Name}", sc.Table, columns
+
+                      if fd.Name <> sc.Key.Name then
+                          for path, leaf in fd.NestedReferences do
+                              if refers leaf.References then
+                                  yield $"{sc.Name}.{path}", sc.Table, [ leaf.Column ]
+                      else
+                          match fd.Value with
+                          | Some v ->
+                              for part in v.Fields do
+                                  if refers part.References then
+                                      yield $"{sc.Name}.{fd.Name}.{part.Name}", sc.Table, part.Parts |> List.map (fun p -> p.Name)
+                          | None -> ()
+
+                  for a in sc.Assocs do
+                      match a.Through with
+                      | Some j when a.Target = schema.Type ->
+                          yield $"{sc.Name}.{a.Name}", j.Table, Joins.targets j schema.Key |> List.map fst
+                      | _ -> () ]
+
+        let chosen =
+            match f.Constraint, f.Table with
+            | Some name, _ -> candidates |> List.filter (fun (_, t, cs) -> named t cs = name)
+            | None, Some table ->
+                match candidates |> List.filter (fun (_, t, cs) -> bare t = bare table && (f.Columns.IsEmpty || cs = f.Columns)) with
+                | [] -> candidates
+                | some -> some
+            | None, None -> candidates
+
+        match chosen with
+        | [] -> None
+        | refs ->
+            Some
+                [ for field, table, columns in refs ->
+                      { Field = field
+                        Message = $"{field} still refers to this {schema.Name}: delete them first, in the same transaction"
+                        Kind = FieldErrorKind.Referenced(named table columns) } ]
+
 let private constraintError (schema: SchemaInfo) (s: CsState) (f: DbFailure) : CsState option =
     conventional schema f |> Option.map (fun (field, kind, message) -> Cs.addError s field kind message)
 
@@ -649,7 +709,12 @@ and private delete model (sess: Session) (schema: SchemaInfo) (scope: Sql.Expr l
     let own =
         Round.exec sess cmd
         |> Round.map (
-            replied sess (failedWrite schema s)
+            replied sess (fun f ->
+                // A row another record's field still refers to is that field's
+                // error (delete-referenced.feature).
+                match referencedBy model schema f with
+                | Some errors -> Fail(Invalid(errors |> List.fold (fun st e -> Cs.addError st e.Field e.Kind e.Message) s))
+                | None -> failedWrite schema s f)
             >> Result.bind (fun n -> if n = 0 then Error(Fail(Stale s)) else Ok(s.Data |> Option.toObj))
         )
 

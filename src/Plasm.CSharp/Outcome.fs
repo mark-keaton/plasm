@@ -27,13 +27,16 @@ module Invalid =
     /// What the database refused, field by field (TxFailure.InvalidChanges):
     /// each field in camel case. A duplicate of a unique field "is already
     /// taken", ProblemKind.Taken; a reference to a record that does not exist
-    /// is ProblemKind.MissingReference; any other, a check, ProblemKind.Rule.
+    /// is ProblemKind.MissingReference; a delete another record's field still
+    /// refers to is ProblemKind.Referenced, on that field (comment.article);
+    /// any other, a check, ProblemKind.Rule.
     let ofErrors (errors: FieldError list) : Invalid =
         { Problems =
             [| for e in errors ->
                    match e.Kind with
                    | FieldErrorKind.UniqueConstraint _ -> { Field = camel e.Field; Message = "is already taken"; Kind = ProblemKind.Taken }
                    | FieldErrorKind.ForeignKeyConstraint _ -> { Field = camel e.Field; Message = e.Message; Kind = ProblemKind.MissingReference }
+                   | FieldErrorKind.Referenced _ -> { Field = camel e.Field; Message = e.Message; Kind = ProblemKind.Referenced }
                    | _ -> { Field = camel e.Field; Message = e.Message; Kind = ProblemKind.Rule } |] }
 
 /// A key's parts as text: a typed id unwrapped, through the shape Plasm reads

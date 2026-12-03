@@ -109,6 +109,10 @@ type FieldErrorKind =
     | UniqueConstraint of constraintName: string
     | ForeignKeyConstraint of constraintName: string
     | CheckConstraint of constraintName: string
+    /// Another record's field still refers to the record a delete would
+    /// remove (delete-referenced.feature): the field is that record's and
+    /// field's (Comment.Article), the constraint the reference's.
+    | Referenced of constraintName: string
     | DuplicateIdentity
     | NotOwned
     | KeyChange

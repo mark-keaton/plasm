@@ -20,8 +20,8 @@ type Refused = { Code: string; Message: string }
 
 /// What kind of problem a field has, for C# to switch on rather than read
 /// its message: the input broke a rule, its value is another record's
-/// already, it names a record that does not exist, or it is null where it
-/// may not be. Its JSON is the
+/// already, it names a record that does not exist, it is null where it may
+/// not be, or another record still refers to it. Its JSON is the
 /// member's name in camel case ("taken").
 [<JsonConverter(typeof<ProblemKindJson>)>]
 type ProblemKind =
@@ -37,6 +37,9 @@ type ProblemKind =
     /// F# is called (a field, an array's element), "is null"; an answer may
     /// word it as its API does.
     | Null = 3
+    /// Another record's field still refers to what a delete would remove
+    /// (Comment.Article): delete those first, in the same transaction.
+    | Referenced = 4
 
 /// ProblemKind's JSON, the member's name in camel case.
 and ProblemKindJson() =

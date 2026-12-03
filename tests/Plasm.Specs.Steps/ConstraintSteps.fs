@@ -174,6 +174,15 @@ type ConstraintSteps(w: World) =
 
     /// By its name on PostgreSQL; by its table and columns on SQLite, which
     /// names no foreign key (ForeignKeys).
+    [<StepDefinition("^the delete fails as still referred to by (\\S+), naming (\\w+)$")>]
+    member _.DeleteReferenced(field: string, name: string) =
+        match failure () with
+        | Choice1Of2 errors ->
+            check
+                (errors |> List.exists (fun e -> e.Field = field && string e.Kind = $"Referenced \"{name}\""))
+                $"the errors are %A{errors}"
+        | Choice2Of2 f -> failwithf "expected the field that refers to it, got the database failure %A" f
+
     [<StepDefinition("^the delete fails as a database failure naming the reference from (\\w+)\\.(\\w+)$")>]
     member _.DeleteRefused(table: string, column: string) =
         match failure () with

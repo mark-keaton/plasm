@@ -123,6 +123,7 @@ type internal Changeset<'T>(state: CsState) =
             | FieldErrorKind.UniqueConstraint name
             | FieldErrorKind.ForeignKeyConstraint name
             | FieldErrorKind.CheckConstraint name -> $"{e.Field} {e.Message} ({name})"
+            | FieldErrorKind.Referenced name -> $"{e.Message} ({name})"
             | _ -> $"{e.Field} {e.Message}"
 
         let errors =
