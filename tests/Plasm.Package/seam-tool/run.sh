@@ -175,7 +175,7 @@ expect 'missing {"what":"order"}' "a read of none is Missing"
 expect 'all [{"id":"01900000-0000-7000-8000-000000000001","customer":"Ada","note":"by the door","lines":[{"part":"bolt","quantity":4}],"status":{"kind":"shipped","at":"2026-11-24T09:00:00+00:00"},"version":2},{"id":"01900000-0000-7000-8000-000000000002","customer":"Grace","note":null,"lines":[],"status":{"kind":"cancelled","reason":"out of stock"},"version":1}]' \
   "an F# list of records is an array of views, an option of none null"
 expect 'added {"id":"01900000-0000-7000-8000-000000000003","customer":"Edsger","note":null,"lines":[],"status":{"kind":"open"},"version":1}' "a C# null is an F# None, and a case without fields is its kind alone"
-expect 'invalid {"problems":[{"field":"customer","message":"is required"}]}' "Invalid crosses as it is"
+expect 'invalid {"problems":[{"field":"customer","message":"is required","kind":"rule"}]}' "Invalid crosses as it is, each problem with its kind"
 expect 'read back: cancelled lost' "a union is read back by its kind"
 if diff -u "$work/jit.txt" "$work/native.txt"; then echo "seam-tool: the native host prints what the runtime prints"; else echo "seam-tool: the native host differs from the runtime"; failed=1; fi
 others=$(grep 'warning IL' "$work/native.log" | grep -v -E 'IL2104|IL3053' || true)
