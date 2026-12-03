@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="Db.fs" />
     <Compile Include="Workflows.fs" />
+    <Compile Include="Failures.fs" />
     <Compile Include="Boards.fs" />
     <Compile Include="CardQueries.fs" />
   </ItemGroup>

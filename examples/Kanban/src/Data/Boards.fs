@@ -87,14 +87,10 @@ type BoardWithCards =
 /// BoardStore makes it with.
 type Boards(repo: Repo, time: TimeProvider) =
 
-    let unavailable (what: string) (detail: obj) (inner: exn | null) =
-        UnavailableException($"{what}: {detail}", inner) |> raise
-
     let read (what: string) (result: Result<'T, DbError>) =
         match result with
         | Ok value -> value
-        | Error(DbError.Database failure) -> unavailable what failure.Message failure.Exception
-        | Error e -> unavailable what e null
+        | Error e -> Failures.read what e
 
     /// Runs a workflow as the F# server does: serializable, run again on a
     /// serialization failure (a board's limit is read with its cards).
@@ -275,7 +271,7 @@ type Boards(repo: Repo, time: TimeProvider) =
                 match! transact (sendAllBack slug) cancellationToken with
                 | Ok n -> return FindResult { SentBack.Cards = n }
                 | Error { Failure = TxFailure.Rejected(Stop.Missing what) } -> return FindResult { What = what }
-                | Error error -> return unavailable "Sending cards back stopped" error.Step null
+                | Error error -> return Failures.stopped "Sending cards back stopped" error.Step error.Failure
         }
 
     /// Sends every card in progress for longer than the domain allows, now,
@@ -284,7 +280,7 @@ type Boards(repo: Repo, time: TimeProvider) =
         task {
             match! transact (sendStaleBack (time.GetUtcNow())) cancellationToken with
             | Ok n -> return { SentBack.Cards = n }
-            | Error error -> return unavailable "Sending stale cards back stopped" error.Step null
+            | Error error -> return Failures.stopped "Sending stale cards back stopped" error.Step error.Failure
         }
 
     /// The cards `person` is working on, oldest start first.

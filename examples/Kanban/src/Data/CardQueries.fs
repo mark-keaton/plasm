@@ -79,8 +79,7 @@ type CardQueries private (repo: Repo) =
     let read (what: string) (result: Result<'T, DbError>) =
         match result with
         | Ok value -> value
-        | Error(DbError.Database failure) -> UnavailableException($"{what}: {failure.Message}", failure.Exception) |> raise
-        | Error e -> UnavailableException($"{what}: {e}", null) |> raise
+        | Error e -> Failures.read what e
 
     /// The projection over `boards`' repository, its declared fields checked
     /// against the database first: one that would fail throws here.
