@@ -136,6 +136,10 @@ let private compileWith (sources: (string * string) list) (data: string) : Compi
 
     let options =
         CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions = NullableContextOptions.Enable)
+            // As the .NET SDK builds every project: CS1701 and CS1702, a
+            // reference to an older framework assembly unified with this
+            // one, are not warnings there.
+            .WithSpecificDiagnosticOptions(dict [ "CS1701", ReportDiagnostic.Suppress; "CS1702", ReportDiagnostic.Suppress ])
 
     let compilation = CSharpCompilation.Create("Host", trees, refs, options)
     let driver = CSharpGeneratorDriver.Create(jsonGenerator.Value, parseOptions = parse)
@@ -165,9 +169,11 @@ let csharp (sources: (string * string) list) (data: string) : Diagnostic list = 
 let run (sources: (string * string) list) (data: string) : string =
     let output, diagnostics = compileWith sources data
 
-    match diagnostics |> List.filter (fun d -> d.Severity = DiagnosticSeverity.Error) with
+    // As a host with <Nullable>enable</Nullable> and TreatWarningsAsErrors
+    // builds it: a warning in what the seam wrote fails it too.
+    match diagnostics with
     | [] -> ()
-    | errors -> failwith ("the C# does not compile:\n" + (errors |> List.map string |> String.concat "\n"))
+    | problems -> failwith ("the C# does not compile cleanly (warnings are errors):\n" + (problems |> List.map string |> String.concat "\n"))
 
     use image = new MemoryStream()
     let emitted = output.Emit image

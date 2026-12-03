@@ -614,7 +614,11 @@ type Reader(config: Config, references: string[], dataPaths: string[], ns: strin
             Seam.fail "SEAM016" $"{where}: an Edit is a field of a request record, where JSON can leave it out; take {c.CsFull}, or a record with the Edit"
 
         let cs = $"Edit<{c.CsFull}>"
-        let domain = $"global::Plasm.CSharp.Edit<{c.Domain}>"
+        // The F# type as its metadata says it, nullable mark and all (an
+        // option is `FSharpOption<string>?`), so that the Edit C# makes is
+        // the parameter's type exactly: no CS8620 under warnings as errors.
+        let held = if inner.Null = 2uy && not inner.Type.IsValueType then c.Domain + "?" else c.Domain
+        let domain = $"global::Plasm.CSharp.Edit<{held}>"
         // What typeof names: a reference type without its nullable mark.
         let closed = if c.ValueType then c.CsFull else c.Cs
         seam.Edits[cs] <- closed

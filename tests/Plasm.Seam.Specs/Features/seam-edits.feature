@@ -231,3 +231,76 @@ Feature: An update's request tells a field left out from one sent as null
       | shape                | type                  | message                                                                                   |
       | An Edit of an Edit   | Edit<Edit<string>>    | an Edit of an Edit says nothing one Edit does not                                          |
       | An option of an Edit | Edit<string> option   | an option of an Edit would be one more way to leave the field out: take the Edit alone      |
+
+  Scenario: Every shape an Edit holds crosses both ways, its C# clean with warnings as errors
+    Given the F# data project:
+      """
+      namespace Shop
+
+      open System.Threading
+      open System.Threading.Tasks
+      open Plasm.CSharp
+
+      type Line = { Part: string; Quantity: int }
+      type Address = { City: string }
+
+      type Changes =
+          { Bio: Edit<string option>
+            Age: Edit<int option>
+            Alias: Edit<string | null>
+            Tags: Edit<string list>
+            Codes: Edit<string[]>
+            Lines: Edit<Line list>
+            Home: Edit<Address>
+            Work: Edit<Address option> }
+
+      type Said = { Said: string }
+
+      [<Sealed>]
+      type People() =
+          static let say name (edit: Edit<'T>) (show: 'T -> string) =
+              match edit with
+              | Edit.Keep -> $"{name} kept"
+              | Edit.Set value -> $"{name} {show value}"
+
+          member _.ChangeAsync(changes: Changes, cancellationToken: CancellationToken) : Task<RequestResult<Said>> =
+              Task.FromResult(
+                  RequestResult<Said>(
+                      { Said =
+                          String.concat
+                              ", "
+                              [ say "bio" changes.Bio (function Some b -> b | None -> "none")
+                                say "age" changes.Age (function Some a -> string a | None -> "none")
+                                say "alias" changes.Alias (function null -> "null" | a -> a)
+                                say "tags" changes.Tags (String.concat " ")
+                                say "codes" changes.Codes (String.concat " ")
+                                say "lines" changes.Lines (List.map (fun l -> $"{l.Quantity} {l.Part}") >> String.concat " ")
+                                say "home" changes.Home (fun a -> a.City)
+                                say "work" changes.Work (function Some a -> a.City | None -> "none") ] }
+                  )
+              )
+      """
+    And Seam.cs:
+      """
+      using Plasm.CSharp;
+
+      [assembly: SeamData(typeof(Shop.People))]
+      """
+    When the seam is written into the namespace Shop.Api
+    Then the host, run, prints "bio none, age 7, alias null, tags a b, codes x, lines 2 bolt, home Leeds, work none | bio kept, age kept, alias kept, tags kept, codes kept, lines kept, home kept, work Hull"
+      """
+      using System.Text.Json;
+      using Plasm.CSharp;
+
+      namespace Shop.Api;
+
+      public static class Host
+      {
+          static string Say(string json) =>
+              new People(new Shop.People()).ChangeAsync(JsonSerializer.Deserialize(json, SeamJson.Default.Changes)!, default).Result.Value is SaidView s ? s.Said : "not said";
+
+          public static string Run() =>
+              Say("""{"bio":null,"age":7,"alias":null,"tags":["a","b"],"codes":["x"],"lines":[{"part":"bolt","quantity":2}],"home":{"city":"Leeds"},"work":null}""")
+              + " | " + Say("""{"work":{"city":"Hull"}}""");
+      }
+      """
