@@ -4,8 +4,8 @@ Feature: Nothing null crosses into F# where its type says it cannot be null
   `string[]` says its elements are never null, so the seam checks what C#
   gives before F# is called: each field and element its F# type does not let
   be null, through arrays, lists, options and records, at any depth. A null
-  there is Invalid on its path (`tagList[1]`, `lines[1].part`), a broken rule
-  (ProblemKind.Rule), when the method's outcome has an Invalid case, and an
+  there is Invalid on its path (`tagList[1]`, `lines[1].part`), of its own
+  kind (ProblemKind.Null), when the method's outcome has an Invalid case, and an
   ArgumentException naming the path when it has none. F# is not called. What
   F# lets be null (`string[] | null`, an option) may be null.
 
@@ -54,7 +54,7 @@ Feature: Nothing null crosses into F# where its type says it cannot be null
 
   Scenario: A null element of an array is Invalid on that element, and F# is not called
     When the seam is written into the namespace Shop.Api
-    Then the host, run, prints "invalid tagList[1] is null (Rule)"
+    Then the host, run, prints "invalid tagList[1] is null (Null)"
       """
       using Plasm.CSharp;
 
@@ -73,7 +73,7 @@ Feature: Nothing null crosses into F# where its type says it cannot be null
 
   Scenario: A null field of a record in a list is Invalid on its path
     When the seam is written into the namespace Shop.Api
-    Then the host, run, prints "invalid lines[1].part is null (Rule)"
+    Then the host, run, prints "invalid lines[1].part is null (Null)"
       """
       using Plasm.CSharp;
 
@@ -92,7 +92,7 @@ Feature: Nothing null crosses into F# where its type says it cannot be null
 
   Scenario: JSON with a null in a list of strings is Invalid, read as an endpoint reads its body
     When the seam is written into the namespace Shop.Api
-    Then the host, run, prints "{"problems":[{"field":"tagList[1]","message":"is null","kind":"rule"}]}"
+    Then the host, run, prints "{"problems":[{"field":"tagList[1]","message":"is null","kind":"null"}]}"
       """
       using System.Text.Json;
       using Plasm.CSharp;

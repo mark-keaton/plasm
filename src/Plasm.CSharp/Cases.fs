@@ -20,7 +20,8 @@ type Refused = { Code: string; Message: string }
 
 /// What kind of problem a field has, for C# to switch on rather than read
 /// its message: the input broke a rule, its value is another record's
-/// already, or it names a record that does not exist. Its JSON is the
+/// already, it names a record that does not exist, or it is null where it
+/// may not be. Its JSON is the
 /// member's name in camel case ("taken").
 [<JsonConverter(typeof<ProblemKindJson>)>]
 type ProblemKind =
@@ -32,6 +33,10 @@ type ProblemKind =
     | Taken = 1
     /// The value names a record that does not exist: a typed id, a reference.
     | MissingReference = 2
+    /// Null where the F# type does not let it be: the seam refuses it before
+    /// F# is called (a field, an array's element), "is null"; an answer may
+    /// word it as its API does.
+    | Null = 3
 
 /// ProblemKind's JSON, the member's name in camel case.
 and ProblemKindJson() =

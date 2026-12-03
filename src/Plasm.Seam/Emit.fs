@@ -497,7 +497,7 @@ let private dataFile (seam: SeamModel) (data: DataClass) =
                             && shape.Cases |> List.exists (fun (_, case) -> case = "Invalid")))
                     |> Option.map (fun r ->
                         let value =
-                            $"new {r.Cs}(new global::Plasm.CSharp.Invalid([new global::Plasm.CSharp.FieldProblem({path}, \"is null\", global::Plasm.CSharp.ProblemKind.Rule)]))"
+                            $"new {r.Cs}(new global::Plasm.CSharp.Invalid([new global::Plasm.CSharp.FieldProblem({path}, \"is null\", global::Plasm.CSharp.ProblemKind.Null)]))"
 
                         match m.Returns with
                         | TaskOf when not awaited -> $"return global::System.Threading.Tasks.Task.FromResult({value});"

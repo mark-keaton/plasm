@@ -79,7 +79,7 @@ Feature: An application answers HTTP its own way, a missing answer a build error
 
     Scenario: RealWorld's answers: an envelope, 422 with its errors, a taken title 409, someone else's article 403
       When the seam is written into the namespace Shop.Api, as a web project
-      Then the host, run, prints "minimal mine 200 {"article":{"slug":"mine","title":"New"}} | minimal kept 200 {"article":{"slug":"mine","title":"Old"}} | minimal blank 422 {"errors":{"title":["can not be blank"]}} | minimal taken 409 {"errors":{"title":["is already taken"]}} | minimal theirs 403  | minimal locked 422 {"code":"Locked","message":"the article is locked"} | minimal missing 404 {"what":"Article"} | minimal old 409 {"what":"Article","key":["old"]} | mvc mine 200 {"article":{"slug":"mine","title":"New"}} | mvc kept 200 {"article":{"slug":"mine","title":"Old"}} | mvc blank 422 {"errors":{"title":["can not be blank"]}} | mvc taken 409 {"errors":{"title":["is already taken"]}} | mvc theirs 403  | mvc locked 422 {"code":"Locked","message":"the article is locked"} | mvc missing 404 {"what":"Article"} | mvc old 409 {"what":"Article","key":["old"]} | found 200 {"slug":"mine","title":"Old"}"
+      Then the host, run, prints "minimal mine 200 {"article":{"slug":"mine","title":"New"}} | minimal kept 200 {"article":{"slug":"mine","title":"Old"}} | minimal blank 422 {"errors":{"title":["can not be blank"]}} | minimal null 422 {"errors":{"title":["can\u0027t be blank"]}} | minimal taken 409 {"errors":{"title":["is already taken"]}} | minimal theirs 403  | minimal locked 422 {"code":"Locked","message":"the article is locked"} | minimal missing 404 {"what":"Article"} | minimal old 409 {"what":"Article","key":["old"]} | mvc mine 200 {"article":{"slug":"mine","title":"New"}} | mvc kept 200 {"article":{"slug":"mine","title":"Old"}} | mvc blank 422 {"errors":{"title":["can not be blank"]}} | mvc null 422 {"errors":{"title":["can\u0027t be blank"]}} | mvc taken 409 {"errors":{"title":["is already taken"]}} | mvc theirs 403  | mvc locked 422 {"code":"Locked","message":"the article is locked"} | mvc missing 404 {"what":"Article"} | mvc old 409 {"what":"Article","key":["old"]} | found 200 {"slug":"mine","title":"Old"}"
         """
         using System.Net.Http;
         using System.Text;
@@ -116,7 +116,8 @@ Feature: An application answers HTTP its own way, a missing answer a build error
 
             public static IResult Invalid(Invalid invalid) =>
                 Results.Json(
-                    new Errors(invalid.Problems.GroupBy(p => p.Field).ToDictionary(g => g.Key, g => g.Select(p => p.Message).ToArray())),
+                    // A null, RealWorld's words for it.
+                    new Errors(invalid.Problems.GroupBy(p => p.Field).ToDictionary(g => g.Key, g => g.Select(p => p.Kind == ProblemKind.Null ? "can't be blank" : p.Message).ToArray())),
                     RealWorldJson.Default.Errors,
                     statusCode: invalid.Problems.Any(p => p.Kind == ProblemKind.Taken) ? 409 : 422);
 
@@ -157,7 +158,7 @@ Feature: An application answers HTTP its own way, a missing answer a build error
                 foreach (var way in new[] { "minimal", "mvc" })
                     foreach (var (name, slug, body) in new[]
                     {
-                        ("mine", "mine", """{"title":"New"}"""), ("kept", "mine", "{}"), ("blank", "mine", """{"title":""}"""),
+                        ("mine", "mine", """{"title":"New"}"""), ("kept", "mine", "{}"), ("blank", "mine", """{"title":""}"""), ("null", "mine", """{"title":null}"""),
                         ("taken", "mine", """{"title":"Taken"}"""), ("theirs", "theirs", "{}"), ("locked", "locked", "{}"),
                         ("missing", "missing", "{}"), ("old", "old", "{}"),
                     })
