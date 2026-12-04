@@ -20,6 +20,10 @@
 # source-generated JSON, natively too (seam/run.sh), and the seam, which
 # writes a host's C# side of its data layer at build (seam-tool/run.sh).
 set -euo pipefail
+# Sorted lists are compared with lists written here in byte order: sort as C
+# sorts, whatever the machine's locale (en_US puts lib/ before README.md). The
+# checks this script runs (seam/, seam-tool/, the Starter's) inherit it.
+export LC_ALL=C
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 # Its real path: on macOS the temporary folder is under /var, a symlink to
