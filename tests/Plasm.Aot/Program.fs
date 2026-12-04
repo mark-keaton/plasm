@@ -423,6 +423,7 @@ let main argv =
         step "a raw fragment, exists, and loads ordered, paged and distinct" (fun () ->
             selected Queries.customersWithTickets2 (fun r ->
                 r.Name + ": " + String.Join(", ", r.Ordered) + "; sizes " + String.Join(", ", r.Sizes |> List.sort)))
+        step "a count of another query, beside exists" (fun () -> selected Queries.ticketCounts (fun (name, n) -> $"{name} {n}"))
         step "a load that joins and groups is refused" (fun () -> selected (Queries.refusedLoad ()) (fun r -> r.Name))
         step "a refused query's message shows its values" (fun () -> all (Queries.refusedWithValues ()) ticket)
         step "values a query computes before it runs" (fun () ->

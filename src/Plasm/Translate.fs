@@ -363,9 +363,13 @@ let isWinCall (mi: Reflection.MethodInfo) = mi.DeclaringType.FullName = "Plasm.W
 let isExistsCall (mi: Reflection.MethodInfo) =
     mi.Name = "exists" && mi.DeclaringType.FullName = "Plasm.QueryBuilderInstance"
 
+/// `count (plasm { ... })` (query-count.feature).
+let isCountCall (mi: Reflection.MethodInfo) =
+    mi.Name = "count" && mi.DeclaringType.FullName = "Plasm.QueryBuilderInstance"
+
 let rec private mentions (ctx: Ctx) (e: Expr) =
     match e with
-    | Call(None, mi, _) when isAggCall mi || isRawCall mi || isExistsCall mi || isWinCall mi -> true
+    | Call(None, mi, _) when isAggCall mi || isRawCall mi || isExistsCall mi || isCountCall mi || isWinCall mi -> true
     | ExprShape.ShapeVar v -> ctx.Vars.ContainsKey v || ctx.Spaces.ContainsKey v || ctx.Docs.ContainsKey v
     | ExprShape.ShapeLambda(_, b) -> mentions ctx b
     | ExprShape.ShapeCombination(_, args) -> List.exists (mentions ctx) args
@@ -1018,6 +1022,7 @@ let rec scalar (ctx: Ctx) (e: Expr) : Sql.Expr =
             | RowBinding ctx b when ctx.Recursive.Contains b.Alias -> Sql.Column(b.Alias, "plasm_depth")
             | _ -> fail e "Query.depth reads the rows of a recursive query (Query.recursive), and this source is not one"
         | Call(None, mi, args) when isAggCall mi -> aggregate ctx e mi args
+        | Call(None, mi, [ q ]) when isCountCall mi -> countQuery ctx e q
         | Call(None, mi, args) when isWinCall mi -> windowed ctx e mi args
         | Call(None, mi, [ sql; args ]) when isRawCall mi -> fragment ctx e sql args
         | _ when e.Type = typeof<bool> -> predicate ctx e
@@ -1764,6 +1769,42 @@ and existsQuery ctx (whole: Expr) (q: Expr) : Sql.Expr =
             | other -> fail other "expected a lambda")
 
     Sql.Exists { Sql.select (Sql.Table(target.Table, alias)) with Where = wheres }
+
+/// `count (plasm { ... })`: the inner query, rebuilt as exists rebuilds it,
+/// becomes a correlated (SELECT COUNT(*) ...), an int64 (query-count.feature).
+and countQuery ctx (whole: Expr) (q: Expr) : Sql.Expr =
+    let inner = (innerCheckable "count" ctx whole q).Def
+
+    if inner.Paged || not inner.Orders.IsEmpty || not inner.Joins.IsEmpty || not inner.GroupBy.IsEmpty || not inner.Havings.IsEmpty || inner.Template.IsSome then
+        fail whole "a count query counts rows only: it cannot page, order, join or group"
+
+    match inner.Problems with
+    | p :: _ -> fail whole p
+    | [] -> ()
+
+    let target =
+        match ctx.Model.Schema inner.Root with
+        | Ok s -> s
+        | Error err -> raise (TranslationFailure err)
+
+    let alias = ctx.Name(Naming.root inner None, target.Table)
+
+    let binding =
+        { Alias = alias
+          Schema = target
+          Optional = false }
+
+    let wheres =
+        inner.Wheres
+        |> List.map (fun lambda ->
+            match normalize lambda with
+            | Lambda(v, body) -> predicate { ctx with Vars = ctx.Vars.Add(v, binding) } body
+            | other -> fail other "expected a lambda")
+
+    Sql.Scalar
+        { Sql.select (Sql.Table(target.Table, alias)) with
+            Columns = [ Sql.Aggregate("COUNT", false, None), "count" ]
+            Where = wheres }
 
 /// Rebuilds a query written inside a condition or a load from its builder
 /// calls, keeping each quoted argument as it is (it may read the outer rows).
@@ -2604,6 +2645,7 @@ let private distinct (def: QueryDef) (sel: Sql.Select) (shape: Shape) : Sql.Sele
         | Sql.Fragment parts -> parts |> List.exists (function Choice2Of2 x -> readsOther x | _ -> false)
         | Sql.Aggregate _
         | Sql.Exists _
+        | Sql.Scalar _
         | Sql.RowNumber _ -> true
         | _ -> false
 

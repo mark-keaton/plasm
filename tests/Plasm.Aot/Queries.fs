@@ -163,6 +163,15 @@ let phaseCounts =
             select (t.Owner, phase t, Agg.count ())
     }
 
+/// Each customer with how many tickets it owns: count, beside exists
+/// (query-count.feature).
+let ticketCounts =
+    plasm {
+        for c in tableOf<Customer> do
+            orderBy c.Name
+            select (c.Name, count (plasm { for t in tableOf<Ticket> do where (t.Owner = Some c.Id) }))
+    }
+
 /// The rest of what a query names inside its quotations (QuerySurface.fs),
 /// so the binary shows each works natively: nested queries with each builder
 /// operation, every aggregate, a raw fragment, and the tie the other way.

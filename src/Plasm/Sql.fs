@@ -340,6 +340,9 @@ module internal Sql =
         | TextMatch of kind: TextMatchKind * operand: Expr * text: Expr
         | Func of string * Expr list
         | Exists of Select
+        /// A select of one value as a value: `(SELECT COUNT(*) ...)`
+        /// (query-count.feature).
+        | Scalar of Select
         | RowNumber of partitionBy: Expr * orderBy: OrderItem list
         /// An aggregate function: `NAME(arg)`, `NAME(DISTINCT arg)` or `COUNT(*)` (arg None).
         | Aggregate of name: string * distinct: bool * arg: Expr option
@@ -824,6 +827,12 @@ module internal Sql =
                 r.Select s
                 inline' <- inline' - 1
                 w ")"
+            | Scalar s ->
+                w "("
+                inline' <- inline' + 1
+                r.Select s
+                inline' <- inline' - 1
+                w ")"
             | JsonMember(doc, key) -> json().Member(w, (fun () -> r.Expr doc), key)
             | JsonText(doc, castTo) ->
                 match castTo with
@@ -996,7 +1005,8 @@ module internal Sql =
             | Case _
             | Fragment _
             | ListHas _
-            | Exists _ -> r.Expr e
+            | Exists _
+            | Scalar _ -> r.Expr e
             | Binary(op, _, _) when ofComparison && arithmetic op -> r.Expr e
             | _ -> r.Wrapped e
 

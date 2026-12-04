@@ -71,6 +71,22 @@ let unpaid (q: Query<Order>) =
     }
 ```
 
+As a value, `count (plasm { ... })` is how many rows the inner query finds,
+an `int64`, zero when it finds none: a correlated `(SELECT COUNT(*) ...)` in
+the same command, written in a select, a where or an orderBy, so a list with
+how many of something each row has is one command, not a second grouped
+query. As for `exists`, the inner query cannot page, order, join or group.
+
+<!-- from: tests/Plasm.Specs.Steps/QueryCountSteps.fs -->
+```fsharp
+    let counted =
+        plasm {
+            for a in tableOf<Article> do
+            orderBy a.Title
+            select (a.Title, count (plasm { for f in tableOf<Favorite> do where (f.Id.Article = a.Id) }))
+        }
+```
+
 As data, `let!` binds what one more query finds for each record, read with
 one more command for all of them, and `return` says what a row is.
 `referring<Payment> o` is the payments that refer to `o`: `Payment`'s one

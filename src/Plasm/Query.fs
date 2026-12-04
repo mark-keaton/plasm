@@ -1056,6 +1056,15 @@ module QueryBuilderInstance =
     let exists (_query: Query<'T>) : bool =
         invalidOp "exists is only meaningful inside a query's condition, where it becomes SQL"
 
+    /// Inside a query: how many rows `query` finds, an int64, zero when it
+    /// finds none. The inner query may read the outer row's fields and a
+    /// prepared query's arguments, and cannot page, order, join or group; it
+    /// becomes a correlated `(SELECT COUNT(*) ...)` in the same command, in a
+    /// select, a where or an orderBy (query-count.feature).
+    /// `select (a.Title, count (plasm { for f in favourites do where (f.Article = a.Id) }))`
+    let count (_query: Query<'T>) : int64 =
+        invalidOp "count is only meaningful inside a query, where it becomes SQL"
+
 /// The condition `referring` and `referredBy` stand for (referring.feature):
 /// `Refers(x, o)` is "x holds o's key", `ReferredBy(x, o)` is "o holds x's
 /// key". The translator replaces each with the equality the model proves
