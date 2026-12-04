@@ -70,6 +70,10 @@ type ListMapSteps(w: World) =
 
         w.Set("mapPlan", plan)
 
+    [<StepDefinition("^I explain a select of each card's tags mapped to an anonymous record with a bool field$")>]
+    member _.ValueField() =
+        w.Set("mapPlan", repo().Explain(plasm { for c in tableOf<Card> do select (c.Tags |> List.map (fun t -> {| Name = t.Name; Short = t.Name.Length < 4 |})) }))
+
     [<StepDefinition("^I explain a grouped select of each title's tags' names$")>]
     member _.Grouped() =
         let plan =

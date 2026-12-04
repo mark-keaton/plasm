@@ -40,6 +40,10 @@ Feature: A select can map a list its record owns or links
       | reads a file        | calls File.ReadAllText  |
       | reads the database  | calls Repo.Count        |
 
+  Scenario: A map building an anonymous record with a field of a value type is refused, saying what to build instead
+    When I explain a select of each card's tags mapped to an anonymous record with a bool field
+    Then the select is refused, naming "an anonymous record with a field of a value type (Boolean), which a native binary may have no code to make: build a record type of your own, or give the anonymous record reference-type fields"
+
   Scenario: A grouped query asking for the mapped list is refused as before
     When I explain a grouped select of each title's tags' names
     Then the select is refused, naming "'Tags' cannot be projected on its own"

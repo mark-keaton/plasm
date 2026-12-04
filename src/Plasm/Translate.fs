@@ -2804,6 +2804,19 @@ let rec projection (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr 
 
                 let isElement (x: Expr) = match x with Var x' -> x' = v | _ -> false
 
+                // What it builds, in the words of a map: an anonymous record of
+                // a value type's field is generic over it, which a native
+                // binary may have no code to make.
+                let built = Reflection.elementType e.Type
+
+                if built.Name.StartsWith "<>f__AnonymousType" then
+                    match built.GetGenericArguments() |> Array.tryFind (fun a -> a.IsValueType) with
+                    | Some field ->
+                        fail
+                            body
+                            $"List.map's function builds {Reflection.fsharpName built}, an anonymous record with a field of a value type ({field.Name}), which a native binary may have no code to make: build a record type of your own, or give the anonymous record reference-type fields"
+                    | None -> ()
+
                 match mapRefusal v body |> Option.orElse (Computed.refusal isElement body) with
                 | Some(part, why) -> fail part why
                 | None -> ()
