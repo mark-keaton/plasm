@@ -252,30 +252,70 @@ type Repo internal (model: Model, given: IProvider, ?options: RepoOptions) =
 
     /// Describes how a query would execute. Performs no database access.
     member _.Explain(query: Query<'T>) : Result<QueryPlan, TranslationError> =
-        if query.Def.Joins.IsEmpty then
-            planFor query.Def |> Result.map (Planner.describe provider.Dialect)
-        else
-            Translate.projection model (ref false) query.Def None
-            |> Result.map (fun (select, _) ->
-                { Sql = (Sql.renderSelect provider.Dialect select).Sql
-                  Loads = [] })
+        // A query its SQL cannot be written for is an Error, never thrown
+        // (a double that is not a number, on SQLite).
+        try
+            if query.Def.Joins.IsEmpty then
+                planFor query.Def |> Result.map (Planner.describe provider.Dialect)
+            else
+                Translate.projection model (ref false) query.Def None
+                |> Result.map (fun (select, shape) ->
+                    { Sql = (Sql.renderSelect provider.Dialect select).Sql
+                      Loads = Planner.describeShape provider.Dialect model shape })
+        with Translate.TranslationFailure e ->
+            Error e
 
     /// Describes how a projection would execute. Performs no database access.
     member _.Explain(projection: Projection<'R>) : Result<QueryPlan, TranslationError> =
+     try
       if not projection.Def.Includings.IsEmpty then
         Planner.including provider.Dialect model projection.Def |> Result.map (Planner.describeIncluding provider.Dialect)
       else
         Translate.projection model (ref false) projection.Def (Some projection.Select)
-        |> Result.map (fun (select, _) ->
+        |> Result.map (fun (select, shape) ->
             { Sql = (Sql.renderSelect provider.Dialect select).Sql
-              Loads = [] })
+              Loads = Planner.describeShape provider.Dialect model shape })
+     with Translate.TranslationFailure e ->
+        Error e
+
+    /// A check of Explain against what a read sends (explain-commands.feature):
+    /// when set, each read of records or of a projection gathers the SQL of
+    /// every command it sends and gives it, with the read's Explain, to this.
+    /// The specs set it for their whole run; nothing else does.
+    static member val internal ExplainGuard: (Result<QueryPlan, TranslationError> -> string list -> unit) option = None with get, set
+
+    /// `run`, its commands checked against `explain` when Repo.ExplainGuard is set.
+    static member private Checked (explain: unit -> Result<QueryPlan, TranslationError>) (run: unit -> Task<'r>) : Task<'r> =
+        match Repo.ExplainGuard with
+        | None -> run ()
+        | Some guard ->
+            Activities.capturing <- true
+
+            task {
+                let sent = Collections.Generic.List<string>()
+                let outer = Activities.capture.Value
+                Activities.capture.Value <- sent
+
+                try
+                    let! r = run ()
+                    guard (explain ()) (List.ofSeq sent)
+                    return r
+                finally
+                    Activities.capture.Value <- outer
+
+                    // A gathering around this read gathers its commands too.
+                    match outer with
+                    | null -> ()
+                    | o -> o.AddRange sent
+            }
 
     /// Reads a query's records, each with what it owns or links, in batched
     /// commands.
-    member _.All(query: Query<'T>, ?cancellationToken: CancellationToken, ?consistency: ReadConsistency) =
+    member this.All(query: Query<'T>, ?cancellationToken: CancellationToken, ?consistency: ReadConsistency) =
         let ct = defaultArg cancellationToken CancellationToken.None
         let consistency = defaultArg consistency ReadConsistency.Independent
 
+        Repo.Checked (fun () -> this.Explain query) <| fun () ->
         Execution.guard provider (fun () ->
             task {
               if not query.Def.Joins.IsEmpty then
@@ -344,9 +384,10 @@ type Repo internal (model: Model, given: IProvider, ?options: RepoOptions) =
         Execution.Stream<'R>(provider, options, source, defaultArg cancellationToken CancellationToken.None)
 
     /// Executes a projection. Only the projected columns are read.
-    member _.All(projection: Projection<'R>, ?cancellationToken: CancellationToken) =
+    member this.All(projection: Projection<'R>, ?cancellationToken: CancellationToken) =
         let ct = defaultArg cancellationToken CancellationToken.None
 
+        Repo.Checked (fun () -> this.Explain projection) <| fun () ->
         Execution.guard provider (fun () ->
             task {
               if not projection.Def.Includings.IsEmpty then

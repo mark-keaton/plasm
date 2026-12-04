@@ -282,6 +282,13 @@ the database.
         | Error e -> show "plan error" e
 ```
 
+Explain lists every command a read sends: its own SELECT, and each load of
+a list a record owns or links, one more command per batch of keys. A
+projection that selects a whole record, or a list on its own
+(`select (c.Id, c.Tags)`), loads it as the record's read does, and Explain
+lists that load too. The specs check every read they make against its
+Explain.
+
 The site's examples page shows the SQL Plasm generated for each of these,
 captured from a real run.
 

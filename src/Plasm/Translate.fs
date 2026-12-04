@@ -2717,7 +2717,17 @@ let rec projection (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr 
             // list a round trip later (build-query.feature).
             | RowAssoc ctx (b, a) when (a.Owned || a.Linked) && not c.Grouped ->
                 let key = b.Schema.Key
-                let i = add (Sql.readColumn key (Sql.Column(b.Alias, key.Column))) $"{b.Schema.Name}.{key.Name}"
+                let read = Sql.readColumn key (Sql.Column(b.Alias, key.Column))
+
+                // The key once: a column that reads it already is the one the
+                // load is keyed by (explain-commands.feature).
+                let i =
+                    match columns |> Seq.tryFindIndex (fun (e, _) -> e = read) with
+                    | Some i ->
+                        fieldName <- None
+                        i
+                    | None -> add read $"{b.Schema.Name}.{key.Name}"
+
                 Loaded(i, b.Schema, a.Name)
             | RowAssoc ctx (_, a) -> fail e $"'{a.Name}' cannot be projected on its own; select the whole record, which comes with it"
             // A union's case field (directly, or through a member such as

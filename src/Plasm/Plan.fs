@@ -263,6 +263,24 @@ module internal Planner =
           Sql = (Sql.renderSelect dialect sample).Sql
           Children = n.Children |> List.map (describeNode dialect) }
 
+    /// The loads a projection's rows run (explain-commands.feature): what a
+    /// whole record owns or links, as its read loads it, and a list selected
+    /// on its own, its one load.
+    let describeShape (dialect: ISqlDialect) (model: Model) (shape: Translate.Shape) : LoadStep list =
+        let nodes (schema: SchemaInfo) =
+            match planLoads dialect model schema with
+            | Ok nodes -> nodes
+            | Error _ -> []
+
+        let rec walk (s: Translate.Shape) =
+            match s with
+            | Translate.EntityLeaf(_, schema, _) -> nodes schema |> List.map (describeNode dialect)
+            | Translate.Loaded(_, schema, assoc) -> nodes schema |> List.filter (fun n -> n.Path = assoc) |> List.map (describeNode dialect)
+            | Translate.Build(_, parts) -> List.collect walk parts
+            | _ -> []
+
+        walk shape
+
     let describe (dialect: ISqlDialect) (p: Plan) : QueryPlan =
         { Sql = (Sql.renderSelect dialect p.Root).Sql
           Loads = p.Loads |> List.map (describeNode dialect) }

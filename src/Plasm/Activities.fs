@@ -13,6 +13,15 @@ module internal Activities =
 
     let listening () = source.HasListeners()
 
+    /// The SQL of each command sent in this async flow, while a check of
+    /// Explain gathers it (Repo.ExplainGuard): null otherwise.
+    let capture = Threading.AsyncLocal<Collections.Generic.List<string> | null>()
+
+    /// Whether anything has ever gathered commands: false unless a check of
+    /// Explain is set (only the specs set one), so that otherwise a command
+    /// costs one read of this field, and the AsyncLocal is never touched.
+    let mutable capturing = false
+
     /// The statement's operation: its first word, as SQL writes it.
     let private operation (sql: string) =
         let text = sql.TrimStart()

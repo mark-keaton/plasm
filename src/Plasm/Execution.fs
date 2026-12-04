@@ -131,6 +131,11 @@ let private prepare (s: Session) (cmd: Sql.Command) =
     c
 
 let private report (s: Session) (cmd: Sql.Command) (elapsed: TimeSpan) rows (failure: exn option) roundTrip =
+    if Activities.capturing then
+        match Activities.capture.Value with
+        | null -> ()
+        | sent -> sent.Add cmd.Sql
+
     // To the repository's OnCommand and its activities (activities.feature):
     // nothing is made unless one of them wants it.
     match Activities.sink s.Options.OnCommand s.Provider.Dialect with

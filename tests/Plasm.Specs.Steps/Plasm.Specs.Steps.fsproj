@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="World.fs" />
+    <Compile Include="ExplainGuard.fs" />
     <Compile Include="BackgroundSteps.fs" />
     <Compile Include="ValueSteps.fs" />
     <Compile Include="TypeSteps.fs" />
@@ -68,6 +69,7 @@
     <Compile Include="CompositeReferenceSteps.fs" />
     <Compile Include="KeyPartReferenceSteps.fs" />
     <Compile Include="DeleteReferencedSteps.fs" />
+    <Compile Include="ExplainCommandSteps.fs" />
     <!-- After the steps whose models its scenarios use (arrays, enums, keys of several parts). -->
     <Compile Include="ProviderSteps.fs" />
     <Compile Include="ExactSteps.fs" />
