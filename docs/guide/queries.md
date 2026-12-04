@@ -124,6 +124,18 @@ same equality in `exists` reads it.
 Only the projected columns are read. A projection is not a record and cannot
 be written back.
 
+A list the record owns or links can be selected on its own (`c.Tags`), or
+mapped (`c.Tags |> List.map (fun t -> t.Name)`). Either way it is loaded as
+the record's read loads it, one more command for every row at once; a map
+then runs in memory over each row's list, and Explain's load says so. The
+map reads each element and builds values from it, with F#'s operators and a
+string's methods: a function that calls anything else, a file or the
+database, is refused, naming the call. It builds a record of the domain's,
+or an anonymous record of reference types; an anonymous record with a
+field of a value type (a bool, an int) is generic over it, which Plasm does
+not build in memory, natively or not, and is refused, saying so. A grouped
+query cannot select the list.
+
 <!-- from: examples/Plasm.Examples/Queries.fs -->
 ```fsharp
 let totals =

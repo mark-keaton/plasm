@@ -424,6 +424,12 @@ let main argv =
             selected Queries.customersWithTickets2 (fun r ->
                 r.Name + ": " + String.Join(", ", r.Ordered) + "; sizes " + String.Join(", ", r.Sizes |> List.sort)))
         step "a count of another query, beside exists" (fun () -> selected Queries.ticketCounts (fun (name, n) -> $"{name} {n}"))
+        step "a list mapped to strings in a select, after its load" (fun () ->
+            selected Queries.noteTexts (fun (title, texts) -> title + ": " + String.Join("/", texts)))
+        step "a list mapped to an anonymous record in a select" (fun () ->
+            selected Queries.noteViews (fun views -> String.Join("/", views |> List.map (fun v -> v.Text + " " + v.Upper))))
+        step "a list mapped to a record of the check's own in a select" (fun () ->
+            selected Queries.noteLines (fun lines -> String.Join("/", lines |> List.map (fun l -> $"{l.Text} {l.Done}"))))
         step "a load that joins and groups is refused" (fun () -> selected (Queries.refusedLoad ()) (fun r -> r.Name))
         step "a refused query's message shows its values" (fun () -> all (Queries.refusedWithValues ()) ticket)
         step "values a query computes before it runs" (fun () ->

@@ -53,6 +53,7 @@ features/delete-referenced.feature	*ADeleteThatOtherRecordsStillReferToSaysWhich
 features/explain-commands.feature	*ExplainListsEveryCommandAReadSendsFeature*
 features/key-part-loads.feature	*ALoadIsTiedToItsOuterRecordThroughAKeysPartAsExistsIsFeature*
 features/query-count.feature	*AQueryCanCountWhatAnotherQueryFindsInTheSameCommandFeature*
+features/list-map-select.feature	*ASelectCanMapAListItsRecordOwnsOrLinksFeature*
 features/concurrency.feature	*ChangesAreCheckedAgainstWhatWasReadFeature*
 features/union-fields.feature	*AUnionWithFieldsIsStoredAcrossColumnsFeature*
 features/transaction-events.feature	*ATransactionsOwnCommandsAreReportedFeature*

@@ -2541,6 +2541,9 @@ type Shape =
     /// more command for every row's key (result column `key`), as the whole
     /// record's list is.
     | Loaded of key: int * schema: SchemaInfo * assoc: string
+    /// A list a record owns or links, loaded as Loaded is, then mapped in
+    /// memory by a List.map over its elements (list-map-select.feature).
+    | Mapped of inner: Shape * map: (obj -> obj)
     | Const of obj
     | Build of construct: (obj[] -> obj) * parts: Shape list
 
@@ -2548,6 +2551,36 @@ type Shape =
 /// are the tuple of its sources.
 /// `selectDistinct` (distinct.feature): SELECT DISTINCT, ordered only by
 /// selected values, never paged.
+/// Why a List.map's function over a loaded list may not run in memory after
+/// the load, or None (list-map-select.feature): it reads the element (`v`)
+/// and what is read from it, and builds values from them, with F#'s operators
+/// and a string's methods; any other call is refused, naming it.
+let rec private mapRefusal (v: Var) (e: Expr) : (Expr * string) option =
+    let all (xs: Expr list) = xs |> List.tryPick (mapRefusal v)
+
+    match e with
+    | Var x when x = v -> None
+    | Value _
+    | ValueWithName _ -> None
+    | Coerce(x, _) -> mapRefusal v x
+    | PropertyGet(Some t, _, args) -> all (t :: args)
+    | FieldGet(Some t, _) -> mapRefusal v t
+    | NewRecord(_, args)
+    | NewTuple args
+    | NewUnionCase(_, args) -> all args
+    | Call(None, m, args) when m.DeclaringType.FullName = "Microsoft.FSharp.Core.Operators" -> all args
+    | Call(target, m, args) when m.DeclaringType = typeof<string> -> all (Option.toList target @ args)
+    | Call(_, m, _) ->
+        Some(
+            e,
+            $"List.map's function calls {m.DeclaringType.Name}.{m.Name}: a map runs in memory after the list is loaded, reading each element and building values from it, and nothing else; compute what it needs outside the query"
+        )
+    | _ ->
+        Some(
+            e,
+            "List.map's function does more than read each element and build values from it, which is all a map run in memory after the list is loaded does; compute what it needs outside the query"
+        )
+
 /// The result columns a shape reads as decimals.
 let rec private decimalColumns (s: Shape) =
     match s with
@@ -2567,6 +2600,7 @@ let private distinct (def: QueryDef) (sel: Sql.Select) (shape: Shape) : Sql.Sele
         match s with
         | EntityLeaf(_, schema, _) -> Some schema.Name
         | Loaded(_, schema, assoc) -> Some $"{schema.Name}'s {assoc}"
+        | Mapped(inner, _) -> wholeRecord inner
         | Build(_, parts) -> parts |> List.tryPick wholeRecord
         | _ -> None
 
@@ -2757,6 +2791,42 @@ let rec projection (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr 
             | RowBinding ctx b -> addEntity b
             // A list the record owns or links: its key read beside the row, the
             // list a round trip later (build-query.feature).
+            // A List.map over such a list (list-map-select.feature): the list
+            // loaded as above, then its function run over each row's list,
+            // in memory, by Plasm's own evaluator. The function reads the
+            // element and builds values from it; any other call is refused,
+            // naming it.
+            | Call(None, mi, [ Lambda(v, body); RowAssoc ctx (b, a) ]) when
+                mi.DeclaringType.Name = "ListModule" && mi.Name = "Map" && (a.Owned || a.Linked)
+                ->
+                if c.Grouped then
+                    fail e $"'{a.Name}' cannot be projected on its own; select the whole record, which comes with it"
+
+                let isElement (x: Expr) = match x with Var x' -> x' = v | _ -> false
+
+                match mapRefusal v body |> Option.orElse (Computed.refusal isElement body) with
+                | Some(part, why) -> fail part why
+                | None -> ()
+
+                let key = b.Schema.Key
+                let read = Sql.readColumn key (Sql.Column(b.Alias, key.Column))
+
+                let i =
+                    match columns |> Seq.tryFindIndex (fun (x, _) -> x = read) with
+                    | Some i ->
+                        fieldName <- None
+                        i
+                    | None -> add read $"{b.Schema.Name}.{key.Name}"
+
+                let source = Shape.list v.Type
+                let target = Shape.list (Reflection.elementType e.Type)
+
+                let map (list: obj) =
+                    source.Items list
+                    |> Seq.map (fun x -> Computed.eval (fun y -> if isElement y then Some x else None) body)
+                    |> target.Make
+
+                Mapped(Loaded(i, b.Schema, a.Name), map)
             | RowAssoc ctx (b, a) when (a.Owned || a.Linked) && not c.Grouped ->
                 let key = b.Schema.Key
                 let read = Sql.readColumn key (Sql.Column(b.Alias, key.Column))

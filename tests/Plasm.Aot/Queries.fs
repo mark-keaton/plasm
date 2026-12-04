@@ -163,6 +163,35 @@ let phaseCounts =
             select (t.Owner, phase t, Agg.count ())
     }
 
+/// A note as a map in a select builds it (list-map-select.feature).
+type NoteLine = { Text: string; Done: bool }
+
+/// A list a ticket owns, mapped in a select after its load, in memory
+/// (list-map-select.feature): to strings, to an anonymous record, to a record
+/// of the check's own, each built natively by Plasm's evaluator.
+let noteTexts =
+    plasm {
+        for t in tableOf<Ticket> do
+            orderBy t.Title
+            select (t.Title, t.Notes |> List.map (fun n -> n.Text))
+    }
+
+let noteViews =
+    plasm {
+        for t in tableOf<Ticket> do
+            orderBy t.Title
+            // Of reference types: one generic over a value type (a bool
+            // field) Plasm does not build, natively or not; a record does.
+            select (t.Notes |> List.map (fun n -> {| Text = n.Text; Upper = n.Text.ToUpperInvariant() |}))
+    }
+
+let noteLines =
+    plasm {
+        for t in tableOf<Ticket> do
+            orderBy t.Title
+            select (t.Notes |> List.map (fun n -> { NoteLine.Text = n.Text.ToUpperInvariant(); Done = n.Done }))
+    }
+
 /// Each customer with how many tickets it owns: count, beside exists
 /// (query-count.feature).
 let ticketCounts =

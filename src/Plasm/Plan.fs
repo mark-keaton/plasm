@@ -277,6 +277,10 @@ module internal Planner =
             | Translate.EntityLeaf(_, schema, _) -> nodes schema |> List.map (describeNode dialect)
             | Translate.Loaded(_, schema, assoc) -> nodes schema |> List.filter (fun n -> n.Path = assoc) |> List.map (describeNode dialect)
             | Translate.Build(_, parts) -> List.collect walk parts
+            // The load, then the map, in memory (list-map-select.feature).
+            | Translate.Mapped(inner, _) ->
+                walk inner
+                |> List.map (fun l -> { l with Relationship = l.Relationship + ", then mapped in memory (List.map)" })
             | _ -> []
 
         walk shape

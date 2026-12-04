@@ -863,6 +863,7 @@ let rec private build (shape: Translate.Shape) (row: obj[]) (entity: unit -> obj
     | Translate.Const v -> v
     | Translate.Leaf(i, _, _, _) -> row.[i]
     | Translate.Loaded _ -> loaded ()
+    | Translate.Mapped(inner, map) -> map (build inner row entity loaded)
     | Translate.Parts(columns, fromColumns, model, field) ->
         let raws = columns |> List.map (fun (i, _) -> row.[i])
 
@@ -918,6 +919,7 @@ let private columnsOf (select: Sql.Select) (shape: Translate.Shape) (label: stri
                     leaves.Add(j, p.ProviderType, (fun (v: obj) -> Ok v), $"{schema.Name}.{f.Name}")
                     j <- j + 1
         | Translate.Build(_, ps) -> ps |> List.iter collect
+        | Translate.Mapped(inner, _) -> collect inner
         | Translate.Const _ -> ()
 
     collect shape
