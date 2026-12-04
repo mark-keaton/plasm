@@ -3009,8 +3009,13 @@ let returnShape (def: QueryDef) : ReturnShape option =
 type IncludingParts =
     { Outer: QueryDef
       OuterField: FieldMap
+      /// The outer row's value the load is matched by: its field's, or a part
+      /// of its key's (key-part-loads.feature).
+      OuterValue: obj[] -> obj
       Target: SchemaInfo
       MatchField: FieldMap
+      /// An inner record's value its row is matched by, as OuterValue.
+      MatchValue: obj[] -> obj
       /// The inner query for one batch of outer values.
       Build: Array -> Sql.Select
       /// An inner query ending in `select` or `selectDistinct`: what it reads,
@@ -3087,6 +3092,9 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
         let rec fieldOf (v: Var) (e: Expr) =
             match e with
             | PropertyGet(Some(Var x), p, []) when x = v -> Some p.Name
+            // A part of a key of several parts, as exists reads it
+            // (key-part-loads.feature).
+            | PropertyGet(Some(PropertyGet(Some(Var x), k, [])), p, []) when x = v -> Some $"{k.Name}.{p.Name}"
             | NewUnionCase(c, [ x ]) when c.Name = "Some" && c.DeclaringType.IsGenericType && c.DeclaringType.GetGenericTypeDefinition() = typedefof<option<_>> -> fieldOf v x
             | _ -> None
 
@@ -3131,8 +3139,24 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
             | Some c -> c
             | None -> fail lambda $"the query of {op} refers to the outer record by one equality between an inner and an outer column, as in where (p.OrderId = o.Id)"
 
-        let matchField = target.Field innerName
-        let outerField = outerSchema.Field outerName
+        // A field, or a part of the key (Id.Article): its map, and how a row's
+        // value of it is read.
+        let fieldAt (schema: SchemaInfo) (path: string) : FieldMap * (obj[] -> obj) =
+            match path.Split '.' with
+            | [| name |] ->
+                let f = schema.Field name
+                f, (fun row -> row.[f.Index])
+            | [| key; part |] when key = schema.Key.Name && schema.Key.Composite ->
+                let k = schema.Key
+                let layout = k.Value.Value
+
+                match layout.Fields |> List.tryFind (fun f -> f.Name = part && f.Value.IsNone && f.Union.IsNone) with
+                | Some pf -> pf, (fun row -> (layout.Read row.[k.Index]).[pf.Index])
+                | None -> fail lambda $"{schema.Name}.{path} is not a part of one column of its key, which a load can be tied by"
+            | _ -> fail lambda $"{schema.Name}.{path} is not a field, nor a part of its key, which a load can be tied by"
+
+        let matchField, matchValue = fieldAt target innerName
+        let outerField, outerValue = fieldAt outerSchema outerName
         let innerDef = { inner with Wheres = wheres }
 
         // An inner query that binds loads reads whole records; its
@@ -3224,8 +3248,10 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
 
         { Outer = { def with Includings = [] }
           OuterField = outerField
+          OuterValue = outerValue
           Target = target
           MatchField = matchField
+          MatchValue = matchValue
           Build =
             match projected with
             | Some(withKey, _) -> fun keys -> buildProjected keys withKey

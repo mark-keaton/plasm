@@ -93,6 +93,12 @@ let withSucceededPayments (q: Query<Order>) =
     }
 ```
 
+Written by hand, the tie is one equality between an inner and an outer
+column, as in `where (p.OrderId = o.Id)`. A part of a key of several parts
+is such a column, so a join table keyed by the two ids it joins is loaded by
+either: `where (f.Id.Article = a.Id)` binds each article's favourites, as the
+same equality in `exists` reads it.
+
 ## Projections
 
 Only the projected columns are read. A projection is not a record and cannot

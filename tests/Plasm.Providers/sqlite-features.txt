@@ -51,6 +51,7 @@ features/composite-references.feature	*AKeyOfSeveralPartsIsReferredToAndOwnsAsAK
 features/key-part-references.feature	*ATypedIdInsideAKeyOfSeveralPartsIsAReferenceFeature*
 features/delete-referenced.feature	*ADeleteThatOtherRecordsStillReferToSaysWhichAsAValueFeature*
 features/explain-commands.feature	*ExplainListsEveryCommandAReadSendsFeature*
+features/key-part-loads.feature	*ALoadIsTiedToItsOuterRecordThroughAKeysPartAsExistsIsFeature*
 features/concurrency.feature	*ChangesAreCheckedAgainstWhatWasReadFeature*
 features/union-fields.feature	*AUnionWithFieldsIsStoredAcrossColumnsFeature*
 features/transaction-events.feature	*ATransactionsOwnCommandsAreReportedFeature*

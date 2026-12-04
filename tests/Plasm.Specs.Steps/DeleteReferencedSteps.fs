@@ -80,10 +80,10 @@ type DeleteReferencedSteps(w: World) =
         }
         |> unit
 
-    [<StepDefinition("^Ada favourites \"(.*)\"$")>]
-    member _.Favourite(title: string) =
+    [<StepDefinition("^(\\w+) favourites \"(.*)\"$")>]
+    member _.Favourite(name: string, title: string) =
         task {
-            let! p = repo().Transact(Tx.insert { Person.Id = PersonId 0L; Name = "Ada" }: Tx<_, unit>)
+            let! p = repo().Transact(Tx.insert { Person.Id = PersonId 0L; Name = name }: Tx<_, unit>)
             let fav = { Favorite.Id = { Article = (article title).Id; Person = (ok p).Id } }
             let! r = repo().Transact(Tx.insert fav: Tx<_, unit>)
             ok r |> ignore
@@ -216,3 +216,52 @@ type DeleteReferencedSteps(w: World) =
                 (i.Problems |> Array.exists (fun p -> p.Field = field && string p.Kind = kind && p.Message = message))
                 $"the problems are %A{i.Problems}"
         | other -> failwith $"C# is given {other}"
+
+    // -- key-part-loads.feature -------------------------------------------------
+
+    [<StepDefinition("^I read the articles with their favourites, loaded through Favorite\\.Id\\.Article$")>]
+    member _.Loaded() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for a in tableOf<Article> do
+                        let! favourites = plasm { for f in tableOf<Favorite> do where (f.Id.Article = a.Id) }
+                        return {| Article = a; Favourites = favourites |}
+                    }
+                )
+
+            let people = ok (repo().All(plasm { for p in tableOf<Person> do select p })).Result |> List.map (fun p -> p.Id, p.Name) |> Map.ofList
+
+            w.Set(
+                "loadedFavourites",
+                ok r |> List.map (fun x -> x.Article.Title, x.Favourites |> List.map (fun f -> people.[f.Id.Person]) |> List.sort)
+            )
+        }
+        |> unit
+
+    [<StepDefinition("^I read the titles of the articles someone favourites, through Favorite\\.Id\\.Article in exists$")>]
+    member _.Favourited() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for a in tableOf<Article> do
+                        where (exists (plasm { for f in tableOf<Favorite> do where (f.Id.Article = a.Id) }))
+                        select a.Title
+                    }
+                )
+
+            w.Set("favourited", ok r)
+        }
+        |> unit
+
+    [<StepDefinition("^\"(.*)\" is read with the favourites of (\\w+) and (\\w+), and \"(.*)\" with none$")>]
+    member _.Favourites(title: string, a: string, b: string, other: string) =
+        equal
+            (set [ title, [ a; b ] |> List.sort; other, [] ])
+            (w.Get<(string * string list) list> "loadedFavourites" |> set)
+            "each article with the names of those who favourite it"
+
+    [<StepDefinition("^the titles are \"(.*)\"$")>]
+    member _.Titles(title: string) = equal [ title ] (w.Get<string list> "favourited") "the titles"

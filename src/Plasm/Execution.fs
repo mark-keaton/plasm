@@ -1034,7 +1034,7 @@ let readProjection (s: Session) (model: Model) (select: Sql.Select) (shape: Tran
 /// returns each parent row's list.
 let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IReadOnlyList<obj[]>) (l: Planner.IncludingLevel) : Round<obj[] -> obj> =
     let parts = l.Parts
-    let valueOf (r: obj[]) = keyOf parts.OuterField r.[parts.OuterField.Index]
+    let valueOf (r: obj[]) = keyOf parts.OuterField (parts.OuterValue r)
     let keys = HashSet<obj>()
 
     for r in parents do
@@ -1090,7 +1090,7 @@ let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IRe
                         | None -> fun (cr: obj[]) -> parts.Target.Shape.Construct cr
 
                     for cr in childRows do
-                        add (keyOf parts.MatchField cr.[parts.MatchField.Index]) (element cr)))
+                        add (keyOf parts.MatchField (parts.MatchValue cr)) (element cr)))
 
     // A list of the items, or for a let! of referredBy an option of the
     // one. The tie is the inner key, which proves at most one
