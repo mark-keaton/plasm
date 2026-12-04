@@ -630,16 +630,44 @@ let (|RowBinding|_|) (ctx: Ctx) (e: Expr) =
         | _ -> None
     | _ -> None
 
-let rec (|RowField|_|) (ctx: Ctx) (e: Expr) =
+/// The one resolver of a column a row's expression reads (value-field-loads.feature):
+/// a field, a part of the key, or a field of a value the row stores, with how
+/// a record's row of values gives its value (null where an optional value is
+/// absent). A query's conditions read its column (RowField); a load's tie
+/// reads the column and the value both.
+let rec (|RowPath|_|) (ctx: Ctx) (e: Expr) : (Binding * FieldMap * (obj[] -> obj)) option =
     match e with
     | PropertyGet(Some(RowBinding ctx b), prop, []) when not b.Optional ->
-        b.Schema.TryField prop.Name |> Option.map (fun f -> b, f)
-    // A field of a value stored in the row (value-records.feature): its own column.
-    | PropertyGet(Some(RowField ctx (b, f)), prop, []) when not f.IsOption ->
-        f.Value |> Option.bind (fun v -> v.Sub prop.Name) |> Option.map (fun sf -> b, sf)
+        b.Schema.TryField prop.Name |> Option.map (fun f -> b, f, (fun (row: obj[]) -> row.[f.Index]))
+    // A field of a value stored in the row (value-records.feature): its own
+    // column. A key of several parts is such a value (key-part-loads.feature).
+    | PropertyGet(Some(RowPath ctx (b, f, read)), prop, []) when not f.IsOption ->
+        f.Value
+        |> Option.bind (fun v ->
+            v.Sub prop.Name
+            |> Option.map (fun sf ->
+                b, sf, (fun row -> match read row with null -> null | x -> (v.Read x).[sf.Index])))
     // A field of an optional value, through .Value: its column (NULL when absent).
-    | PropertyGet(Some(PropertyGet(Some(RowField ctx (b, f)), v, [])), prop, []) when f.IsOption && v.Name = "Value" ->
-        f.Value |> Option.bind (fun l -> l.Sub prop.Name) |> Option.map (fun sf -> b, sf)
+    | PropertyGet(Some(PropertyGet(Some(RowPath ctx (b, f, read)), v, [])), prop, []) when f.IsOption && v.Name = "Value" ->
+        f.Value
+        |> Option.bind (fun l ->
+            l.Sub prop.Name
+            |> Option.map (fun sf ->
+                b,
+                sf,
+                (fun row ->
+                    match read row with
+                    | null -> null
+                    | o ->
+                        match (Shape.option l.Type).Value o with
+                        | Some x -> (l.Read x).[sf.Index]
+                        | None -> null)))
+    | _ -> None
+
+/// The column a row's expression reads, by RowPath's resolution.
+let (|RowField|_|) (ctx: Ctx) (e: Expr) =
+    match e with
+    | RowPath ctx (b, f, _) -> Some(b, f)
     | _ -> None
 
 /// A document, or a part of one, in the row (json-columns.feature): its SQL
@@ -3214,13 +3242,35 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
 
         // A column, or Some of one: an optional column compared with a plain
         // one (o.CustomerId = Some c.Id) is still one equality of two columns.
-        let rec fieldOf (v: Var) (e: Expr) =
+        // Each side is read by RowPath, the resolver a condition reads by
+        // (value-field-loads.feature): a field, a part of the key, a value's
+        // field.
+        let rec unwrapSome (e: Expr) =
             match e with
-            | PropertyGet(Some(Var x), p, []) when x = v -> Some p.Name
-            // A part of a key of several parts, as exists reads it
-            // (key-part-loads.feature).
-            | PropertyGet(Some(PropertyGet(Some(Var x), k, [])), p, []) when x = v -> Some $"{k.Name}.{p.Name}"
-            | NewUnionCase(c, [ x ]) when c.Name = "Some" && c.DeclaringType.IsGenericType && c.DeclaringType.GetGenericTypeDefinition() = typedefof<option<_>> -> fieldOf v x
+            | NewUnionCase(c, [ x ]) when c.Name = "Some" && c.DeclaringType.IsGenericType && c.DeclaringType.GetGenericTypeDefinition() = typedefof<option<_>> -> unwrapSome x
+            | e -> e
+
+        let innerBinding = { Alias = "inner"; Schema = target; Optional = false }
+        let outerBinding = { Alias = "outer"; Schema = outerSchema; Optional = false }
+
+        // The path an expression reads below its row (Id.Release, Home.City).
+        let rec pathOf (e: Expr) =
+            match e with
+            | PropertyGet(Some(Var _), p, []) -> p.Name
+            | PropertyGet(Some x, p, []) -> $"{pathOf x}.{p.Name}"
+            | _ -> string e
+
+        let side (ctx: Ctx) (e: Expr) =
+            let e = unwrapSome e
+
+            match e with
+            | RowPath ctx (b, f, read) ->
+                // A key of several columns is several columns: no one tie.
+                if f.Composite then
+                    let columns = f.Parts |> List.map (fun p -> p.Name) |> String.concat ", "
+                    fail e $"{b.Schema.Name}.{pathOf e} is a key of several columns ({columns}), which a load is not tied by: tie it by one part of it"
+
+                Some(b, f, read)
             | _ -> None
 
         let refersOtherwise (c: Expr) =
@@ -3233,6 +3283,8 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
             |> List.choose (fun w ->
                 match normalize w with
                 | Lambda(p, pred) ->
+                    let ctx = { newCtxWith model vol with Vars = Map.ofList [ p, innerBinding; o, outerBinding ] }
+
                     let kept =
                         conjuncts (expandTies model pred)
                         |> List.filter (fun c ->
@@ -3242,9 +3294,9 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                                 let pair =
                                     match c with
                                     | OperatorCall "op_Equality" [ a; b ] ->
-                                        match fieldOf p a, fieldOf o b, fieldOf o a, fieldOf p b with
-                                        | Some i, Some u, _, _ -> Some(i, u)
-                                        | _, _, Some u, Some i -> Some(i, u)
+                                        match side ctx a, side ctx b with
+                                        | Some(bi, fi, ri), Some(bo, fo, ro) when bi.Alias = "inner" && bo.Alias = "outer" -> Some((fi, ri), (fo, ro))
+                                        | Some(bo, fo, ro), Some(bi, fi, ri) when bi.Alias = "inner" && bo.Alias = "outer" -> Some((fi, ri), (fo, ro))
                                         | _ -> None
                                     | _ -> None
 
@@ -3259,29 +3311,11 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                     | c :: cs -> Some(Expr.Lambda(p, cs |> List.fold (fun acc x -> Expr.IfThenElse(acc, x, Expr.Value false)) c))
                 | other -> fail other "expected a lambda")
 
-        let innerName, outerName =
+        let (matchField, matchValue), (outerField, outerValue) =
             match correlation with
             | Some c -> c
             | None -> fail lambda $"the query of {op} refers to the outer record by one equality between an inner and an outer column, as in where (p.OrderId = o.Id)"
 
-        // A field, or a part of the key (Id.Article): its map, and how a row's
-        // value of it is read.
-        let fieldAt (schema: SchemaInfo) (path: string) : FieldMap * (obj[] -> obj) =
-            match path.Split '.' with
-            | [| name |] ->
-                let f = schema.Field name
-                f, (fun row -> row.[f.Index])
-            | [| key; part |] when key = schema.Key.Name && schema.Key.Composite ->
-                let k = schema.Key
-                let layout = k.Value.Value
-
-                match layout.Fields |> List.tryFind (fun f -> f.Name = part && f.Value.IsNone && f.Union.IsNone) with
-                | Some pf -> pf, (fun row -> (layout.Read row.[k.Index]).[pf.Index])
-                | None -> fail lambda $"{schema.Name}.{path} is not a part of one column of its key, which a load can be tied by"
-            | _ -> fail lambda $"{schema.Name}.{path} is not a field, nor a part of its key, which a load can be tied by"
-
-        let matchField, matchValue = fieldAt target innerName
-        let outerField, outerValue = fieldAt outerSchema outerName
         let innerDef = { inner with Wheres = wheres }
 
         // An inner query that binds loads reads whole records; its

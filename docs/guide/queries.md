@@ -114,10 +114,13 @@ Loads go together: a second load is bound beside the first with `and!`, and
 compiler says "Loads go together: write the second as `and!`, not `let!`".
 
 Written by hand, the tie is one equality between an inner and an outer
-column, as in `where (p.OrderId = o.Id)`. A part of a key of several parts
-is such a column, so a join table keyed by the two ids it joins is loaded by
-either: `where (f.Id.Article = a.Id)` binds each article's favourites, as the
-same equality in `exists` reads it.
+column, as in `where (p.OrderId = o.Id)`, read as a condition reads a column:
+a field, a part of the key, or a field of a value the row stores. So a join
+table keyed by the two ids it joins is loaded by either
+(`where (f.Id.Article = a.Id)` binds each article's favourites), and the
+people whose home is in a city by `where (p.Home.City = c.Id)`, as the same
+equality in `exists` reads them. A key of several columns is not one column:
+a tie by it is refused, naming it; tie by one part of it.
 
 ## Projections
 
