@@ -46,6 +46,8 @@ let private notNamed =
     Map.ofList
         [ "Plasm.QueryBuilder.Zero",
           "the builder's value for a body that yields nothing; a query always yields its rows, so only a body like `do ()` reaches it, read as an empty query"
+          "Plasm.QueryBuilder.Bind",
+          "a second let! of a load, which never compiles: each Bind is a compile error naming `and!` (FS9701), so no query names it, natively or not"
           "Plasm.QueryBuilder.Locking",
           "a lock is a value the query keeps (QueryDef.Lock), not an expression a quotation names; the check reads a locked query natively in its step `a locked read in a transaction` (row-locks.feature)" ]
 

@@ -137,3 +137,53 @@ let ``rejects a nested join-style for (joins are not silently ignored)`` () =
         "let q = plasm { for o in tableOf<Order> do for p in tableOf<Payment> do where (p.Amount > 1m) }"
         "FS0041"
         "For"
+
+// -- Loads go together (let-loads, CompilerMessage on Bind) --------------------
+
+/// A second `let!` of a load, where `and!` binds it beside the first: refused,
+/// naming the fix, where it was FS0708 about Bind.
+[<Fact>]
+let ``rejects a second let! of a load, naming and!`` () =
+    rejects
+        """
+let q =
+    plasm {
+        for o in tableOf<Order> do
+        let! payments = referring<Payment> o
+        and! lines = plasm { for p in referring<Payment> o do where (p.Amount > 1m) }
+        return {| Order = o; Payments = payments; Lines = lines |}
+    }
+"""
+        """
+let q =
+    plasm {
+        for o in tableOf<Order> do
+        let! payments = referring<Payment> o
+        let! lines = plasm { for p in referring<Payment> o do where (p.Amount > 1m) }
+        return {| Order = o; Payments = payments; Lines = lines |}
+    }
+"""
+        "FS9701"
+        "Loads go together: write the second as `and!`, not `let!`"
+
+/// One `let!`, and `let!` with `and!`, still build their rows with BindReturn:
+/// no valid query resolves to the Bind that names the fix.
+[<Fact>]
+let ``accepts one let!, and let! with and!, as before`` () =
+    accepts
+        """
+let one =
+    plasm {
+        for o in tableOf<Order> do
+        let! payments = referring<Payment> o
+        return {| Order = o; Payments = payments |}
+    }
+
+let two =
+    plasm {
+        for o in tableOf<Order> do
+        let! payments = referring<Payment> o
+        and! customer = referredBy<Customer> o
+        return {| Order = o; Payments = payments; Customer = customer |}
+    }
+"""

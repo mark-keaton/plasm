@@ -729,6 +729,19 @@ type QueryBuilder() =
     member _.BindReturn(_load: IRow<'A>, _row: 'A option -> 'R) : Loads<'R> = LetLoads.quoted ()
     member _.BindReturn(_loads: Loads<'A>, _row: 'A -> 'R) : Loads<'R> = LetLoads.quoted ()
 
+    /// A second `let!`: loads are bound together, the second with `and!`. Each
+    /// Bind is an error that says so, where F# would say only that the builder
+    /// has no Bind (FS0708). One `let!`, and `let!` with `and!`, end in
+    /// `return` and build their row with BindReturn, never with these.
+    [<CompilerMessage("Loads go together: write the second as `and!`, not `let!`", 9701, IsError = true)>]
+    member _.Bind(_load: IRows<'A>, _rest: 'A list -> 'B) : 'B = LetLoads.quoted ()
+
+    [<CompilerMessage("Loads go together: write the second as `and!`, not `let!`", 9701, IsError = true)>]
+    member _.Bind(_load: IRow<'A>, _rest: 'A option -> 'B) : 'B = LetLoads.quoted ()
+
+    [<CompilerMessage("Loads go together: write the second as `and!`, not `let!`", 9701, IsError = true)>]
+    member _.Bind(_loads: Loads<'A>, _rest: 'A -> 'B) : 'B = LetLoads.quoted ()
+
     /// `and!`: one more load beside the others.
     member _.MergeSources(_a: IRows<'A>, _b: IRows<'B>) : Loads<'A list * 'B list> = LetLoads.quoted ()
     member _.MergeSources(_a: IRows<'A>, _b: IRow<'B>) : Loads<'A list * 'B option> = LetLoads.quoted ()

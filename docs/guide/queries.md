@@ -109,6 +109,10 @@ let withSucceededPayments (q: Query<Order>) =
     }
 ```
 
+Loads go together: a second load is bound beside the first with `and!`, and
+`return` builds the row from them all. A second `let!` does not build; the
+compiler says "Loads go together: write the second as `and!`, not `let!`".
+
 Written by hand, the tie is one equality between an inner and an outer
 column, as in `where (p.OrderId = o.Id)`. A part of a key of several parts
 is such a column, so a join table keyed by the two ids it joins is loaded by
