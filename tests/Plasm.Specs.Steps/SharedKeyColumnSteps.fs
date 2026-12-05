@@ -217,6 +217,24 @@ type SharedKeyColumnSteps(w: World) =
     [<StepDefinition("^the customers' latest orders are (.*)$")>]
     member _.LatestAre(expected: string) = equal (quoted expected) (w.Get<string list> "skLatest") "the latest orders"
 
+    [<StepDefinition("^I read the orders of (\\w+), newest first, one of each value of Order\\.Customer$")>]
+    member _.PagedPerCustomer(tenant: string) =
+        task {
+            let orders =
+                plasm { for o in tableOf<Order> do where (o.Id.Tenant = tenant); orderByDescending o.Id.Number }
+                |> BuildQuery.pageEach <@ fun o -> o.Customer @> 0 1
+
+            w.MarkCommands()
+            let! r = repo().All orders
+            w.Set("skPaged", ok r |> List.map (fun o -> $"{o.Customer.Tenant}#{o.Customer.Number}: {o.Reference}") |> List.sort)
+        }
+        :> Task
+
+    [<StepDefinition("^the orders read per customer are (.*), in one command$")>]
+    member _.PagedAre(expected: string) =
+        equal (quoted expected) (w.Get<string list> "skPaged") "the orders read"
+        equal 1 w.CommandsSinceMark.Length $"commands: %A{w.CommandsSinceMark |> List.map (fun e -> e.Sql)}"
+
     [<StepDefinition("^the order is refused on (\\w+), saying \"(.*)\"$")>]
     member _.RefusedSaying(field: string, text: string) =
         let errors = errors ()

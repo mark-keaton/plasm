@@ -58,6 +58,13 @@ Feature: A reference may share its tenant column with the key
       When I read the customers of acme with their latest order, loaded through Order.Customer
       Then the customers' latest orders are "Ada: R-2" and "Bob: R-3"
 
+    Scenario: Orders are paged per customer with pageEach, each column listed once
+      Given the order acme#1 "R-1" for the customer acme#7
+      And the order acme#2 "R-2" for the customer acme#7
+      And the order acme#3 "R-3" for the customer acme#8
+      When I read the orders of acme, newest first, one of each value of Order.Customer
+      Then the orders read per customer are "acme#7: R-2" and "acme#8: R-3", in one command
+
   Rule: What the shared column cannot hold is refused, on the field it belongs to
 
     Scenario: A customer of another tenant is refused before anything is sent, naming both fields
