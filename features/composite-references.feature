@@ -70,6 +70,22 @@ Feature: A key of several parts is referred to, and owns, as a key of one does
       When the note "seen twice" is removed from core#1
       Then the ticket core#1 is read with the note "logs attached"
 
+  Rule: A condition over an owned list reads every part of the owner's key
+
+    Scenario: Tickets with a note saying a word are found, each ticket by both parts of its key
+      Given the ticket core#1 "Crash" with the notes "seen twice" and "logs attached"
+      And the ticket core#2 "Docs" with the note "typo"
+      And the ticket web#1 "Crash" with the note "typo"
+      When I read the tickets of the project "core" with a note saying "typo"
+      Then the tickets read are core#2
+
+    Scenario: Tickets whose every note is short are found, each ticket by both parts of its key
+      Given the ticket core#1 "Crash" with the notes "seen twice" and "logs attached"
+      And the ticket core#2 "Docs" with the note "typo"
+      And the ticket web#2 "Docs" with the note "a long note about the docs"
+      When I read the tickets of the project "core" whose every note is shorter than 6 characters
+      Then the tickets read are core#2
+
   Rule: An optional reference stores every part, or none
 
     Scenario: A ticket with a parent stores both parts of the parent's key

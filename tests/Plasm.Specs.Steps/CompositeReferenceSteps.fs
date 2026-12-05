@@ -316,6 +316,43 @@ type CompositeReferenceSteps(w: World) =
         }
         |> unit
 
+    [<StepDefinition("^I read the tickets of the project \"(\\w+)\" with a note saying \"(.*)\"$")>]
+    member _.ReadWithNote(p: string, body: string) =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for t in tableOf<Ticket> do
+                        where (t.Id.Project = p && List.exists (fun (n: Note) -> n.Body = body) t.Notes)
+                        orderBy t.Id.Number
+                    }
+                )
+
+            w.Set("trackerRead", r)
+        }
+        |> unit
+
+    [<StepDefinition("^I read the tickets of the project \"(\\w+)\" whose every note is shorter than (\\d+) characters$")>]
+    member _.ReadEveryShort(p: string, n: int) =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for t in tableOf<Ticket> do
+                        where (t.Id.Project = p && List.forall (fun (x: Note) -> x.Body.Length < n) t.Notes)
+                        orderBy t.Id.Number
+                    }
+                )
+
+            w.Set("trackerRead", r)
+        }
+        |> unit
+
+    [<StepDefinition("^the tickets read are (.*)$")>]
+    member _.TicketsRead(expected: string) =
+        let read = ok (w.Get<Result<Ticket list, DbError>> "trackerRead")
+        equal expected (read |> List.map (fun t -> $"{t.Id.Project}#{t.Id.Number}") |> String.concat " and ") "tickets"
+
     [<StepDefinition("^the tickets are (.*)$")>]
     member _.TicketsAre(expected: string) =
         let read = ok (w.Get<Result<Ticket list, DbError>> "trackerRead")

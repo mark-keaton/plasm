@@ -1703,11 +1703,11 @@ and relationship ctx (whole: Expr) (pv: Var) (body: Expr) (assoc: Expr) (all: bo
             match a.Kind with
             | AssocKind.HasMany
             | AssocKind.HasOne ->
-                Sql.Binary(
-                    "=",
-                    Sql.Column(alias, (target.Field a.ForeignKey).Column),
-                    Sql.Column(parent.Alias, parent.Schema.Key.Column)
-                )
+                // Every part of the owner's key, paired in order with the
+                // reference's columns (composite-references.feature).
+                List.zip (target.Field a.ForeignKey).Parts parent.Schema.Key.Parts
+                |> List.map (fun (fk, part) -> Sql.Binary("=", Sql.Column(alias, fk.Name), Sql.Column(parent.Alias, part.Name)))
+                |> Sql.conj
             | AssocKind.ManyToMany ->
                 // Every column of each side, for a key of several parts
                 // (composite-links.feature).
