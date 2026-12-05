@@ -62,23 +62,13 @@ module Unclear =
     [<Table "generated_key">]
     type GeneratedKey = { [<Generated>] Id: GeneratedKeyParts; Title: string }
 
-    type BoardId = BoardId of int64
-    type CardKey = { Lane: string; Position: int }
-
-    [<Table "keyed_cards">]
-    type Card = { Id: CardKey; Board: BoardId; Text: string }
-
-    [<Table "keyed_boards">]
-    type Board = { Id: BoardId; Cards: Card list }
-
     let models =
         Map
             [ "a key with an optional part", [ typeof<OptionalPart> ]
               "a key with one part", [ typeof<OnePart> ]
               "a key holding a list", [ typeof<ListPart> ]
               "a key holding a value", [ typeof<ValuePart> ]
-              "a generated key", [ typeof<GeneratedKey> ]
-              "an owned list of records keyed by parts", [ typeof<Board> ] ]
+              "a generated key", [ typeof<GeneratedKey> ] ]
 
 namespace Plasm.Specs
 

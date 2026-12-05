@@ -71,8 +71,15 @@ records of a list of keys, sent as one list a part, so a prepared query's
 list is the same command whatever its length; `BuildQuery.pageEach` over a
 key of several parts pages each value of all its parts. A value of several
 columns that is not a key is not compared with another row's: that is
-refused, naming it. Not yet: an owned list of records keyed by several
-parts, refused by name.
+refused, naming it.
+
+A record keyed by several parts can be owned: its key holds its owner's,
+`{ Id: { Ticket: TicketKey; Position: int }; Text: string }` in `Ticket.Tasks`,
+and that part is the reference to the owner. It is read with the owner in one
+command a level, in the order of every column of its key; one added is
+written with the key it has, one removed is deleted by every part of its key,
+and one whose key names another owner is refused on its Id, "Task core/2/5
+does not belong to this Ticket", never moved.
 
 ## Validated values
 

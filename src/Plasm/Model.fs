@@ -831,11 +831,11 @@ module Model =
             let fields = ResizeArray<FieldMap>()
             let assocs = ResizeArray<AssocMap>()
 
-            // A key of several parts (composite-keys.feature): what depends on
-            // how other records refer to one is refused until it is built.
-            let composite (d: SchemaDef) =
+            // A field of a record's key record: a part of its key of several
+            // parts (composite-references.feature).
+            let keyPart (d: SchemaDef) (p: System.Reflection.PropertyInfo) =
                 match d.Key with
-                | Some(k, _) -> Shape.isRecord k.PropertyType && not (defs.ContainsKey k.PropertyType)
+                | Some(k, _) -> p.DeclaringType = k.PropertyType && Shape.isRecord k.PropertyType && not (defs.ContainsKey k.PropertyType)
                 | None -> false
 
 
@@ -858,13 +858,6 @@ module Model =
                                 RequiredOne, payload
 
                         let verb = if a.Linked then "links" else "owns"
-
-                        // A linked list joins keys of several parts too
-                        // (composite-links.feature); an owned one does not yet.
-                        match defs.TryGetValue target with
-                        | true, td when composite td && not a.Linked ->
-                            err (Some prop.Name) $"{verb} {target.Name}, whose key has several parts: an owned list of such records is not supported yet"
-                        | _ -> ()
 
                         let kindOk =
                             match a.Kind, cardinality with
@@ -890,7 +883,7 @@ module Model =
                                 | Some j when String.IsNullOrWhiteSpace j.Table || String.IsNullOrWhiteSpace j.OwnerColumn || String.IsNullOrWhiteSpace j.TargetColumn ->
                                     err (Some prop.Name) "links needs a join table and both of its key columns"
                                 | _ -> ()
-                            elif a.ForeignKey.DeclaringType <> fkOwner.Type then
+                            elif a.ForeignKey.DeclaringType <> fkOwner.Type && not (keyPart fkOwner a.ForeignKey) then
                                 err
                                     (Some prop.Name)
                                     $"foreign key must be a field of {fkOwner.Type.Name}, not {a.ForeignKey.DeclaringType.Name}"
@@ -921,7 +914,11 @@ module Model =
                                   Owner = def.Type
                                   Target = target
                                   FieldType = t
-                                  ForeignKey = (if isNull a.ForeignKey then "" else a.ForeignKey.Name)
+                                  // A part of the target's key by its path, Id.Ticket.
+                                  ForeignKey =
+                                    if isNull a.ForeignKey then ""
+                                    elif keyPart targetDef a.ForeignKey then $"{(fst targetDef.Key.Value).Name}.{a.ForeignKey.Name}"
+                                    else a.ForeignKey.Name
                                   Through = a.Through
                                   Ctors =
                                     if (a.Owned || a.Linked) && cardinality = Many then Reflection.listCtors t

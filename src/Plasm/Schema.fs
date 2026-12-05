@@ -685,3 +685,31 @@ type internal SchemaInfo =
     member s.Field(name: string) = s.Fields |> Array.find (fun f -> f.Name = name)
     member s.TryField(name: string) = s.Fields |> Array.tryFind (fun f -> f.Name = name)
     member s.TryAssoc(name: string) = s.Assocs |> Array.tryFind (fun a -> a.Name = name)
+
+    /// An owned list's reference to its owner, by the path AssocMap.ForeignKey
+    /// names: a field (Ticket), or a part of the key (Id.Ticket,
+    /// composite-references.feature).
+    member s.Reference(path: string) : FieldMap =
+        match path.Split '.' with
+        | [| key; part |] when key = s.Key.Name && s.Key.Value.IsSome -> (s.Key.Value.Value.Sub part).Value
+        | _ -> s.Field path
+
+    /// The value of that reference in one of the record's rows.
+    member s.ReferenceOf(path: string) : obj[] -> obj =
+        match path.Split '.' with
+        | [| key; part |] when key = s.Key.Name && s.Key.Value.IsSome ->
+            let v = s.Key.Value.Value
+            let sf = (v.Sub part).Value
+            let at = v.Fields |> List.findIndex (fun f -> f.Name = sf.Name)
+
+            fun row ->
+                match row.[s.Key.Index] with
+                | null -> null
+                | x -> (v.Read x).[at]
+        | _ ->
+            let f = s.Field path
+            fun row -> row.[f.Index]
+
+    /// Whether that reference is a part of the key, which the record's
+    /// own key gives: written with it, never set from the owner.
+    member s.ReferenceInKey(path: string) = path.StartsWith(s.Key.Name + ".")

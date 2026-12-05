@@ -46,6 +46,9 @@ module internal Planner =
           KeyField: FieldMap
           /// Related field matched against those keys.
           MatchField: FieldMap
+          /// Its value in one of the related records' rows (a part of the
+          /// key's, for a reference in the key: composite-references.feature).
+          MatchValue: obj[] -> obj
           /// Builds the command for one batch of keys. Filters and ordering are
           /// translated once, when the plan is made.
           Build: Array -> Sql.Select
@@ -97,20 +100,28 @@ module internal Planner =
                       let v = Quotations.Var("x", target.Type)
                       let key = Reflection.Quoted.propertyGet (Quotations.Expr.Var v) target.Shape.Fields.[target.Key.Index]
 
+                      // A part that is itself a key of several parts (Task.Id.Ticket)
+                      // is ordered by its own parts.
+                      let rec leaves (e: Quotations.Expr) =
+                          if Shape.isRecord e.Type then
+                              [ for part in (Shape.record e.Type).Fields do yield! leaves (Reflection.Quoted.propertyGet e part) ]
+                          else
+                              [ e ]
+
                       if target.Key.Composite then
-                          [ for part in (Shape.record target.Key.FieldType).Fields -> Quotations.Expr.Lambda(v, Reflection.Quoted.propertyGet key part) ]
+                          [ for leaf in leaves key -> Quotations.Expr.Lambda(v, leaf) ]
                       else
                           [ Quotations.Expr.Lambda(v, key) ]
 
               let def = { QueryDef.Empty target.Type with Orders = [ for o in orders -> o, SortDirection.Ascending ] }
               let strategy = LoadStrategy.BatchedByKeys caps.MaxKeysPerCommand
 
-              let keyField, matchField =
+              let keyField, matchField, matchValue =
                   match assoc.Kind with
                   | AssocKind.HasMany
-                  | AssocKind.HasOne -> parent.Key, target.Field assoc.ForeignKey
+                  | AssocKind.HasOne -> parent.Key, target.Reference assoc.ForeignKey, target.ReferenceOf assoc.ForeignKey
                   // Matched on the join table's owner column (see Through).
-                  | AssocKind.ManyToMany -> parent.Key, target.Key
+                  | AssocKind.ManyToMany -> parent.Key, target.Key, (fun (row: obj[]) -> row.[target.Key.Index])
 
               // Translate once; each batch only supplies its key array.
               // Read by no variable: each table under its own name.
@@ -166,6 +177,7 @@ module internal Planner =
                 Target = target
                 KeyField = keyField
                 MatchField = matchField
+                MatchValue = matchValue
                 Build = build
                 Through = assoc.Through
                 Strategy = strategy

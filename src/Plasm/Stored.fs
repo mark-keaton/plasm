@@ -47,14 +47,22 @@ module internal Derive =
 
     let private unwrapOption (t: Type) = if Reflection.isOption t then Reflection.elementType t else t
 
-    /// The fields of `child` that hold a key of type `ownerKey`. A built-in key
-    /// type (int64, Guid, ...) is never matched: only a typed id says whose
-    /// key a field holds.
+    /// The fields of `child` that hold a key of type `ownerKey`, and the parts
+    /// of its key that do (a field of its key record, composite-references.feature:
+    /// a Task keyed by its Ticket's key and a position). A built-in key type
+    /// (int64, Guid, ...) is never matched: only a typed id says whose key a
+    /// field holds.
     let backReferences (child: Type) (ownerKey: Type) =
         if Scalar.isBuiltIn ownerKey then
             [||]
         else
-            fields child |> Array.filter (fun p -> unwrapOption p.PropertyType = ownerKey)
+            let parts =
+                match keyField child with
+                | Some k when Shape.isRecord k.PropertyType && not (isStored k.PropertyType) ->
+                    fields k.PropertyType |> Array.filter (fun p -> p.PropertyType = ownerKey)
+                | _ -> [||]
+
+            Array.append (fields child |> Array.filter (fun p -> unwrapOption p.PropertyType = ownerKey)) parts
 
     /// What a field holds, as far as storage is concerned.
     type FieldShape =

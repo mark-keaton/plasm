@@ -25,8 +25,8 @@ Feature: A record whose Id is a record has a key of several columns
 
   References to such a key, and owned lists under it, are
   composite-references.feature's; linked lists on either side are
-  composite-links.feature's. Refused by name for now: an owned list of records
-  keyed by several parts.
+  composite-links.feature's; an owned list of records keyed by several parts,
+  their key holding the owner's, is composite-references.feature's too.
 
   # IssueKey = { Repo: string; Number: int }
   # Issue = { Id: IssueKey; Title: string; [<Version>] Version: int }
@@ -157,4 +157,3 @@ Feature: A record whose Id is a record has a key of several columns
         | a key holding a list                     | ListPart     | a part of a key is a scalar                     |
         | a key holding a value                    | ValuePart    | a part of a key is a scalar                     |
         | a generated key                          | GeneratedKey | a key of several parts is given by the insert   |
-        | an owned list of records keyed by parts  | Board        | owns Card, whose key has several parts          |

@@ -531,6 +531,12 @@ let private keyFilter (schema: SchemaInfo) (key: obj) =
     else
         Sql.Binary("=", Sql.Column(schema.Table, schema.Key.Column), Sql.fieldScalar schema.Key key)
 
+/// A key as a message names it: its value, or for a key of several parts
+/// every part's, core/2/5.
+let private keyText (schema: SchemaInfo) (key: obj) =
+    if schema.Key.Composite then schema.Key.ToColumns key |> List.map string |> String.concat "/"
+    else string key
+
 let private setField (schema: SchemaInfo) (s: CsState) (name: string) (domainValue: obj) =
     let f = schema.Field name
 
@@ -850,7 +856,12 @@ and private writeChildList model sess (schema: SchemaInfo) (s: CsState) (parentK
 and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: int) (w: ChildWrite) (parentKey: obj) (parentInserted: bool) =
     let a = (schema.TryAssoc w.Field).Value
     let target = schemaOf model a.Target
-    let fk = target.Field a.ForeignKey
+    let fk = target.Reference a.ForeignKey
+    // The reference is a part of the child's key (Task.Id.Ticket,
+    // composite-references.feature): the child's key gives it.
+    let inKey = target.ReferenceInKey a.ForeignKey
+    let ownerOf = target.ReferenceOf a.ForeignKey
+
     let ownedBy =
         if fk.Composite then
             // A reference over several columns (composite-references.feature):
@@ -886,7 +897,7 @@ and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: in
 
             let select =
                 { Sql.select (Sql.Table(target.Table, target.Table)) with
-                    Columns = [ Sql.Column(target.Table, target.Key.Column), target.Key.Column ]
+                    Columns = [ for p in target.Key.Parts -> Sql.Column(target.Table, p.Name), p.Name ]
                     Where = ownedBy :: scopeWheres
                     // Locked against other writers, unless writers take turns.
                     Lock =
@@ -895,14 +906,18 @@ and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: in
                         else
                             None }
 
-            let reader = columnReader target.Key.ProviderType
+            // Every part of a key of several parts, read back as the key.
+            let readers = target.Key.Parts |> List.map (fun p -> columnReader p.ProviderType)
 
             Round.fetch sess (Sql.renderSelect sess.Provider.Dialect select) (fun r ->
-                match target.Key.FromDb(reader.Invoke(r, 0)) with
+                let raws = readers |> List.mapi (fun i reader -> reader.Invoke(r, i))
+                let read = if target.Key.Composite then target.Key.FromColumns raws else target.Key.FromDb raws.Head
+
+                match read with
                 | Ok v -> v
                 | Error m ->
-                    let raw = reader.Invoke(r, 0)
-                    let kind = if isNull raw then "null" else raw.GetType().Name
+                    let raw = String.Join(", ", raws |> List.map string)
+                    let kind = raws |> List.map (fun x -> if isNull x then "null" else x.GetType().Name) |> String.concat ", "
                     raise (
                         Execution.MaterializationFailure
                             { Record = target.Name
@@ -925,7 +940,14 @@ and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: in
                     if omitted.IsEmpty then
                         Done(Ok())
                     else
-                        let ids = Sql.AnyOf(Sql.Column(target.Table, target.Key.Column), keyArray target omitted, Sql.storeType target.Key)
+                        // By every part of a key of several parts.
+                        let ids =
+                            if target.Key.Composite then
+                                Translate.rowsIn
+                                    [ for p in target.Key.Parts -> Sql.Column(target.Table, p.Name), p ]
+                                    [ for k in omitted -> target.Key.ToColumns k ]
+                            else
+                                Sql.AnyOf(Sql.Column(target.Table, target.Key.Column), keyArray target omitted, Sql.storeType target.Key)
 
                         // What the owner owns and no longer holds is deleted.
                         Round.exec
@@ -946,7 +968,7 @@ and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: in
         let childKey = (keyValue target child).Value
 
         let notOwned () =
-            Error(Fail(Invalid(Cs.addError child target.Key.Name FieldErrorKind.NotOwned $"{target.Name} {childKey} does not belong to this {schema.Name}")))
+            Error(Fail(Invalid(Cs.addError child target.Key.Name FieldErrorKind.NotOwned $"{target.Name} {keyText target childKey} does not belong to this {schema.Name}")))
 
         let owned =
             let ownerCheck =
@@ -985,6 +1007,13 @@ and private writeChildWrite model sess (schema: SchemaInfo) (s: CsState) (wi: in
         w.Children
         |> List.mapi (fun i child ->
             match child.Action with
+            // A child whose key holds the reference is the owner's only if
+            // its key says so: it is refused, never moved.
+            | ChangeAction.Insert when inKey ->
+                match keyValue target child with
+                | Some k when not (Object.Equals(ownerOf (target.Shape.Deconstruct(child.Data.Value)), parentKey)) ->
+                    Done(Error(placed i (Fail(Invalid(Cs.addError child target.Key.Name FieldErrorKind.NotOwned $"{target.Name} {keyText target k} does not belong to this {schema.Name}")))))
+                | _ -> write model sess child |> Round.map (Result.mapError (placed i))
             | ChangeAction.Insert -> write model sess (setField target child a.ForeignKey parentKey) |> Round.map (Result.mapError (placed i))
             | ChangeAction.Update
             | ChangeAction.Delete -> changed i child)

@@ -17,7 +17,14 @@ type Ticket =
       Parent: TicketKey option
       [<Version>]
       Version: int
-      Notes: Note list }
+      Notes: Note list
+      Tasks: Task list }
+
+/// A task's key is its ticket's and a position: the ticket's key, a part of
+/// the task's, refers to the ticket that owns it.
+and TaskKey = { Ticket: TicketKey; Position: int }
+
+and [<Table "ticket_tasks">] Task = { Id: TaskKey; Text: string }
 
 and [<Table "ticket_notes">] Note =
     { Id: NoteId
@@ -64,7 +71,7 @@ module Schemas =
     /// Written by hand, as an existing tracker has them; constraint names are
     /// PostgreSQL's defaults.
     let tables =
-        "drop table if exists ticket_blockers, release_tickets, release_steps, releases, ticket_notes, tickets;
+        "drop table if exists ticket_blockers, release_tickets, release_steps, releases, ticket_tasks, ticket_notes, tickets;
          create table tickets (
            project text not null,
            number integer not null,
@@ -82,6 +89,13 @@ module Schemas =
            body text not null,
            foreign key (project, ticket_number) references tickets (project, number) on delete cascade);
          create index on ticket_notes (project, ticket_number);
+         create table ticket_tasks (
+           project text not null,
+           number integer not null,
+           position integer not null,
+           text text not null,
+           primary key (project, number, position),
+           foreign key (project, number) references tickets (project, number));
          create table releases (
            project text not null,
            number integer not null,
@@ -189,7 +203,8 @@ type CompositeReferenceSteps(w: World) =
           Watchers = []
           Parent = parent
           Version = 1
-          Notes = [ for b in notes -> { Id = NoteId 0L; Ticket = k; Body = b } ] }
+          Notes = [ for b in notes -> { Id = NoteId 0L; Ticket = k; Body = b } ]
+          Tasks = [] }
 
     let readTicket (k: TicketKey) =
         task {
@@ -387,6 +402,72 @@ type CompositeReferenceSteps(w: World) =
             equal (quoted notes) (t.Notes |> List.map (fun n -> n.Body)) "notes"
         }
         |> unit
+
+    // -- Tasks: records keyed by several parts, owned ------------------------
+
+    [<StepDefinition("^the ticket (\\w+#\\d+) \"([^\"]+)\" with the tasks? (.*)$")>]
+    member _.WithTasks(k: string, title: string, tasks: string) =
+        let k = key k
+
+        let tasks =
+            [ for m in Regex.Matches(tasks, "(\\d+) \"([^\"]+)\"") -> { Id = { Ticket = k; Position = int m.Groups.[1].Value }; Text = m.Groups.[2].Value } ]
+
+        insert { ticket k title [] None with Tasks = tasks } |> unit
+
+    [<StepDefinition("^the tickets of the project \"(\\w+)\" are read with their tasks (.*)$")>]
+    member _.ReadTasks(p: string, expected: string) =
+        task {
+            w.MarkCommands()
+            let! r = repo().All(plasm { for t in tableOf<Ticket> do where (t.Id.Project = p); orderBy t.Id.Number })
+
+            let shown =
+                ok r
+                |> List.map (fun t ->
+                    let tasks = t.Tasks |> List.map (fun x -> $"{x.Id.Position} \"{x.Text}\"") |> String.concat ", "
+                    $"{t.Id.Project}#{t.Id.Number}: {tasks}")
+                |> String.concat "; "
+
+            equal expected shown "each ticket's tasks"
+        }
+        |> unit
+
+    [<StepDefinition("the tasks were read in one command, for every ticket at once")>]
+    member _.TasksOnce() =
+        let sql = w.CommandsSinceMark |> List.map (fun e -> e.Sql) |> List.filter (fun s -> s.Contains "FROM \"ticket_tasks\"")
+        equal 1 sql.Length $"commands reading tasks: %A{sql}"
+
+    [<StepDefinition("^the task (\\d+) \"(.*)\" is added to (\\w+#\\d+)$")>]
+    member _.AddTask(n: int, text: string, k: string) =
+        let k = key k
+        change k (fun t -> { t with Tasks = t.Tasks @ [ { Id = { Ticket = k; Position = n }; Text = text } ] }) |> unit
+
+    [<StepDefinition("^the task row \"(.*)\" holds project (\\w+), number (\\d+) and position (\\d+)$")>]
+    member _.TaskRow(text: string, p: string, n: int, position: int) =
+        task {
+            let! stored = w.Db.Scalar<obj>("select project || '#' || number || '/' || position from ticket_tasks where text = @t", [ "t", box text ])
+            equal $"{p}#{n}/{position}" (string stored) "the task's columns"
+        }
+        |> unit
+
+    [<StepDefinition("^the task (\\d+) is removed from (\\w+#\\d+)$")>]
+    member _.RemoveTask(n: int, k: string) =
+        change (key k) (fun t -> { t with Tasks = t.Tasks |> List.filter (fun x -> x.Id.Position <> n) }) |> unit
+
+    [<StepDefinition("^a task (\\d+) \"(.*)\" naming (\\w+#\\d+) is added to (\\w+#\\d+)$")>]
+    member _.AddForeignTask(n: int, text: string, other: string, k: string) =
+        task {
+            let! before = readTicket (key k)
+            let after = { before with Tasks = before.Tasks @ [ { Id = { Ticket = key other; Position = n }; Text = text } ] }
+            let! r = repo().Transact(Tx.update (before, after): Tx<_, unit>)
+            w.Set("taskChange", r)
+        }
+        |> unit
+
+    [<StepDefinition("^the change is refused on the task, saying \"(.*)\"$")>]
+    member _.TaskRefused(text: string) =
+        match w.Get<Result<Ticket, TransactionError<unit>>> "taskChange" with
+        | Ok _ -> failwith "the change was made"
+        | Error e -> check ((string e).Contains text) (string e)
 
     [<StepDefinition("^the parent columns of (\\w+#\\d+) hold (\\w+) and (\\d+)$")>]
     member _.ParentColumns(k: string, p: string, n: int) =

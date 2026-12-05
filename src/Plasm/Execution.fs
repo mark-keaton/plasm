@@ -714,7 +714,7 @@ and private attach (rows: IReadOnlyList<obj[]>) (node: Planner.LoadNode) (childR
     match node.Through with
     | None ->
         for cr in childRows do
-            match keyOf node.MatchField cr.[node.MatchField.Index] with
+            match keyOf node.MatchField (node.MatchValue cr) with
             | Some k -> add k (node.Target.Shape.Construct cr)
             | None -> ()
     | Some _ ->

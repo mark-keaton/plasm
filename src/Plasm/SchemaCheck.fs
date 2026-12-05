@@ -754,7 +754,7 @@ module internal Ddl =
                       | AssocKind.HasMany
                       | AssocKind.HasOne ->
                           let child = byType.[a.Target]
-                          yield child.Table, columnsOf (child.Field a.ForeignKey), s
+                          yield child.Table, columnsOf (child.Reference a.ForeignKey), s
                       | AssocKind.ManyToMany -> () ]
             |> List.distinctBy (fun (t, c, _) -> t, c)
 

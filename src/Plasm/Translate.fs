@@ -1831,7 +1831,7 @@ and relationship ctx (whole: Expr) (pv: Var) (body: Expr) (assoc: Expr) (all: bo
             | AssocKind.HasOne ->
                 // Every part of the owner's key, paired in order with the
                 // reference's columns (composite-references.feature).
-                List.zip (target.Field a.ForeignKey).Parts parent.Schema.Key.Parts
+                List.zip (target.Reference a.ForeignKey).Parts parent.Schema.Key.Parts
                 |> List.map (fun (fk, part) -> Sql.Binary("=", Sql.Column(alias, fk.Name), Sql.Column(parent.Alias, part.Name)))
                 |> Sql.conj
             | AssocKind.ManyToMany ->

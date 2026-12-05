@@ -20,8 +20,9 @@ Feature: A key of several parts is referred to, and owns, as a key of one does
   not make; Ddl() for the same model prints the same keys and references.
 
   # TicketKey  = { Project: string; Number: int }
-  # Ticket     = { Id: TicketKey; Title; Tags: string list; Watchers: string list; [<NotReference>] Parent: TicketKey option; Version; Notes: Note list }
+  # Ticket     = { Id: TicketKey; Title; Tags: string list; Watchers: string list; [<NotReference>] Parent: TicketKey option; Version; Notes: Note list; Tasks: Task list }
   # Note       = { Id: NoteId; [<Column("project", "ticket_number")>] Ticket: TicketKey; Body }
+  # Task       = { Id: { Ticket: TicketKey; Position: int }; Text }   (owned by Ticket.Tasks)
   # ReleaseKey = { Project: string; Number: int }
   # Release    = { Id: ReleaseKey; Name; Version }
   # Step       = { Id: { Release: ReleaseKey; Position: int }; Task }
@@ -69,6 +70,32 @@ Feature: A key of several parts is referred to, and owns, as a key of one does
       Given the ticket core#1 "Crash" with the notes "seen twice" and "logs attached"
       When the note "seen twice" is removed from core#1
       Then the ticket core#1 is read with the note "logs attached"
+
+  Rule: A record keyed by several parts is owned, its key holding its owner's
+
+    Scenario: A ticket is read with its tasks
+      Given the ticket core#1 "Crash" with the tasks 1 "repro" and 2 "fix"
+      And the ticket core#2 "Docs" with the task 1 "write"
+      Then the tickets of the project "core" are read with their tasks core#1: 1 "repro", 2 "fix"; core#2: 1 "write"
+      And the tasks were read in one command, for every ticket at once
+
+    Scenario: A task added to a ticket is written with it
+      Given the ticket core#1 "Crash" with the task 1 "repro"
+      When the task 2 "fix" is added to core#1
+      Then the task row "fix" holds project core, number 1 and position 2
+      And the tickets of the project "core" are read with their tasks core#1: 1 "repro", 2 "fix"
+
+    Scenario: A task removed from a ticket is deleted by every part of its key
+      Given the ticket core#1 "Crash" with the tasks 1 "repro" and 2 "fix"
+      And the ticket core#2 "Docs" with the task 1 "write"
+      When the task 1 is removed from core#1
+      Then the tickets of the project "core" are read with their tasks core#1: 2 "fix"; core#2: 1 "write"
+
+    Scenario: A task whose key names another ticket is refused
+      Given the ticket core#1 "Crash" with the task 1 "repro"
+      And the ticket core#2 "Docs" with no notes
+      When a task 5 "fix" naming core#2 is added to core#1
+      Then the change is refused on the task, saying "Task core/2/5 does not belong to this Ticket"
 
   Rule: A condition over an owned list reads every part of the owner's key
 
