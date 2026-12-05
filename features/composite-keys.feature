@@ -13,7 +13,8 @@ Feature: A record whose Id is a record has a key of several columns
   the record's typed id. Its parts are scalars, none optional, at least two of
   them; the insert gives every part, since no part is generated. A query reads
   a part as a column (i.Id.Number) and compares a whole key with = over every
-  part; a key has no order of its own, so ordering by it or comparing it with
+  part; List.contains i.Id keys finds the records of a list of keys, sent as
+  one list a part, the same command for every length; a key has no order of its own, so ordering by it or comparing it with
   < is refused in favour of its parts. Tx.update finds the row by every part
   and its version, and a part cannot be changed. Ddl prints PRIMARY KEY over
   the parts and the schema check compares the primary key's columns.
@@ -54,6 +55,24 @@ Feature: A record whose Id is a record has a key of several columns
       Given the keyed Issues plasm#7 "Crash", plasm#8 "Docs" and other#7 "Elsewhere"
       When I read the first two keyed Issues ordered by title
       Then the query orders by "title", then "repo" and "number"
+
+  Rule: A list of keys finds its records
+
+    Scenario: Issues are read by a list of their keys
+      Given the keyed Issues plasm#7 "Crash", plasm#8 "Docs" and other#7 "Elsewhere"
+      When I read the keyed Issues whose key is in the list plasm#8 and other#7
+      Then the keyed Issues read are other#7 "Elsewhere" and plasm#8 "Docs"
+
+    Scenario: A prepared query's list of keys is the same command whatever its length
+      Given the keyed Issues plasm#7 "Crash", plasm#8 "Docs" and other#7 "Elsewhere"
+      When I read the keyed Issues whose key is in a prepared list, once of plasm#7 and once of plasm#8 and other#7
+      Then the first read is plasm#7 "Crash", the second other#7 "Elsewhere" and plasm#8 "Docs"
+      And both reads send the same command, one list a part of the key
+
+    Scenario: An empty list of keys finds none
+      Given the keyed Issues plasm#7 "Crash", plasm#8 "Docs" and other#7 "Elsewhere"
+      When I read the keyed Issues whose key is in an empty list
+      Then no keyed Issue is read
 
   Rule: A change finds the row by every part and its version
 

@@ -771,6 +771,29 @@ let private sendable (v: obj) =
     | Some why -> raise (TranslationFailure(TranslationError.InvalidQuery why))
     | None -> v
 
+/// A value of a field with no option around it (a key's value) as one
+/// provider value per column of the field's Parts.
+let internal columnsOf (f: FieldMap) (x: obj) : obj list =
+    match f.Value with
+    | Some v -> List.zip v.Fields (List.ofArray (v.Read x)) |> List.collect (fun (sf, sv) -> sf.ToColumns sv)
+    | None -> [ f.ScalarToDb x ]
+
+/// One column's provider values as the array a list of them is sent as.
+let internal columnList (p: ColumnPart) (values: obj list) : Array =
+    match Model.arrayOf p.ProviderType with
+    | Some(_, make) -> make values :?> Array
+    | None -> raise (TranslationFailure(TranslationError.InvalidQuery $"a key part of {p.ProviderType.Name} cannot be sent as an array"))
+
+/// Rows of several columns among the rows of `values`, one provider value a
+/// column each (composite-references.feature, key-ties.feature): one list a
+/// column, read back in rows as the dialect reads lists, so the command's
+/// text does not grow with the rows.
+let internal rowsIn (columns: (Sql.Expr * ColumnPart) list) (values: obj list list) : Sql.Expr =
+    let rows = values |> List.map Array.ofList |> Array.ofList
+    let parts = columns |> List.map snd
+    let lists = parts |> List.mapi (fun i p -> box (columnList p [ for v in rows -> v.[i] ]))
+    Sql.RowsInLists(columns |> List.map fst, lists, parts |> List.map Sql.partStoreType)
+
 /// A value in the row equals a value: every column equals its part.
 let private valueEquals (alias: string) (f: FieldMap) (value: obj) : Sql.Expr =
     List.zip f.Parts (f.ToColumns value |> List.map sendable)
@@ -1679,9 +1702,46 @@ and equality ctx (whole: Expr) (a: Expr) (b: Expr) (negate: bool) : Sql.Expr =
                 Sql.Binary((if negate then "<>" else "="), l, r)
         | false, false -> scalar ctx whole
 
+/// A key of several parts among a list of keys (composite-keys.feature): its
+/// columns among the rows of one list a column, the keys' values. A prepared
+/// argument's lists are bound when the query runs, so the command is the
+/// same for every length; an empty list finds nothing.
+and keyMembership ctx (whole: Expr) (f: FieldMap) (b: Binding) (coll: Expr) : Sql.Expr =
+    let columns = [ for p in f.Parts -> Sql.Column(b.Alias, p.Name), p ]
+
+    let rows (items: obj) =
+        match items with
+        | null -> []
+        | items ->
+            (items :?> IEnumerable)
+            |> Seq.cast<obj>
+            |> Seq.distinct
+            |> Seq.map (fun k -> columnsOf f k |> List.map sendable |> Array.ofList)
+            |> List.ofSeq
+
+    if mentionsArg coll then
+        let value = argFunction coll
+
+        let lists =
+            columns
+            |> List.mapi (fun i (_, p) -> box (Sql.Bound((fun args -> box (columnList p [ for r in rows (value args) -> r.[i] ])), show coll)))
+
+        Sql.RowsInLists(List.map fst columns, lists, columns |> List.map (snd >> Sql.partStoreType))
+    else
+        let items = evaluate ctx coll
+
+        if isNull items then
+            fail whole "membership collection is null"
+
+        rowsIn columns (rows items |> List.map List.ofArray)
+
 and membership ctx (whole: Expr) (x: Expr) (coll: Expr) : Sql.Expr =
     if isRowDependent ctx coll then
         fail whole "membership collections must be values, not columns"
+
+    match x with
+    | SeveralColumns ctx (_, b, f) when holdsKey ctx.Model f && not (Reflection.isOption x.Type) -> keyMembership ctx whole f b coll
+    | _ ->
 
     if Reflection.isOption x.Type then
         fail whole "membership tests on optional columns are not supported; test IsSome and use .Value"
@@ -2042,6 +2102,15 @@ let translateOrderOver ctx space (lambda: Expr, dir: SortDirection) =
     let ctx, body = bindSpace ctx space lambda
     orderItem ctx body dir
 
+/// What pageEach numbers rows apart by (build-query.feature): the value its
+/// key reads, or every part of a key of several parts (key-ties.feature).
+let private eachKeyOver ctx space (lambda: Expr) : Sql.Expr list =
+    let ctx, body = bindSpace ctx space lambda
+
+    match body with
+    | SeveralColumns ctx (_, b, f) when holdsKey ctx.Model f -> f.Parts |> List.map (fun p -> Sql.Column(b.Alias, p.Name))
+    | _ -> [ (orderItem ctx body SortDirection.Ascending).Expr ]
+
 let translateWhere ctx binding (lambda: Expr) = translateWhereOver ctx [ binding ] lambda
 
 let translateOrder ctx binding (lambda: Expr, dir: SortDirection) : Sql.OrderItem =
@@ -2335,10 +2404,10 @@ let private pageRanked (numbered: Sql.Select) (columns: (Sql.Expr * string) list
 /// pageEach: `sel`'s rows numbered per `key` in its own order, each value
 /// keeping its rows from `skip`, `take` of them; `columns` read them from
 /// the numbered rows.
-let private pagedEach (sel: Sql.Select) (columns: (Sql.Expr * string) list) (key: Sql.Expr) (skip: int) (take: int) =
+let private pagedEach (sel: Sql.Select) (columns: (Sql.Expr * string) list) (key: Sql.Expr list) (skip: int) (take: int) =
     let numbered =
         { sel with
-            Columns = sel.Columns @ [ Sql.RowNumber([ key ], sel.OrderBy), "__rn" ]
+            Columns = sel.Columns @ [ Sql.RowNumber(key, sel.OrderBy), "__rn" ]
             OrderBy = []
             Limit = None
             Offset = None }
@@ -2446,7 +2515,7 @@ let rootSelect (model: Model) (vol: bool ref) (def: QueryDef) : Result<Sql.Selec
                     Where = wheres
                     OrderBy = orders }
 
-            pagedEach inner (entityColumns "ranked" schema) (translateOrder ctx binding (key, SortDirection.Ascending)).Expr skip take, schema)
+            pagedEach inner (entityColumns "ranked" schema) (eachKeyOver ctx [ binding ] key) skip take, schema)
 
 /// True when a SQL expression reads a column outside the grouping keys and
 /// outside any aggregate.
@@ -2499,7 +2568,7 @@ type private Core =
       Limit: Sql.Expr option
       Offset: Sql.Expr option
       /// pageEach's key, skip and take.
-      Each: (Sql.Expr * int * int) option }
+      Each: (Sql.Expr list * int * int) option }
 
     member c.Select(columns) =
         let select =
@@ -2574,7 +2643,7 @@ let private core (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr op
             if grouped then
                 invalid "pageEach cannot page a grouped query: it pages rows per value, and a grouped query's rows are its groups"
 
-            (translateOrderOver ctx space (key, SortDirection.Ascending)).Expr, skip, take)
+            eachKeyOver ctx space key, skip, take)
 
     { Ctx = ctx
       Schema = schema
@@ -3258,30 +3327,6 @@ type TiePair =
       Match: FieldMap
       MatchPath: string
       MatchValue: obj[] -> obj }
-
-/// A value of a field with no option around it (a key's value) as one
-/// provider value per column of the field's Parts.
-let internal columnsOf (f: FieldMap) (x: obj) : obj list =
-    match f.Value with
-    | Some v -> List.zip v.Fields (List.ofArray (v.Read x)) |> List.collect (fun (sf, sv) -> sf.ToColumns sv)
-    | None -> [ f.ScalarToDb x ]
-
-/// Rows of several columns among the rows of `values`, one provider value a
-/// column each (composite-references.feature, key-ties.feature): one list a
-/// column, read back in rows as the dialect reads lists, so the command's
-/// text does not grow with the rows.
-let internal rowsIn (columns: (Sql.Expr * ColumnPart) list) (values: obj list list) : Sql.Expr =
-    let rows = values |> List.map Array.ofList |> Array.ofList
-    let parts = columns |> List.map snd
-
-    let lists =
-        parts
-        |> List.mapi (fun i p ->
-            match Model.arrayOf p.ProviderType with
-            | Some(_, make) -> make [ for v in rows -> v.[i] ] :?> Array
-            | None -> raise (TranslationFailure(TranslationError.InvalidQuery $"a key part of {p.ProviderType.Name} cannot be sent as an array")))
-
-    Sql.RowsInLists(columns |> List.map fst, lists, parts |> List.map Sql.partStoreType)
 
 /// One load bound by `let!` or `and!` (loads.feature): the outer query
 /// without it, and the inner query as one more load, read in

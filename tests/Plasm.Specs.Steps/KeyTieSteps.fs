@@ -383,3 +383,22 @@ type KeyTieSteps(w: World) =
             )
 
         w.Set("tiePlan", plan)
+
+    // -- build-query.feature: pageEach over a key of several parts ------------
+
+    [<StepDefinition("^I read the steps, last first, one of each value of Step\\.Id\\.Release$")>]
+    member _.PageEachRelease() =
+        task {
+            let steps =
+                plasm { for s in tableOf<Step> do orderByDescending s.Id.Position }
+                |> BuildQuery.pageEach <@ fun s -> s.Id.Release @> 0 1
+
+            let! r = repo().All steps
+            let! releases = repo().All(Query.from (tableOf<Release>))
+            let names = ok releases |> List.map (fun r -> r.Id, r.Name) |> Map.ofList
+            w.Set("tieLoaded", ok r |> List.map (fun s -> $"{names.[s.Id.Release]}: {s.Title}") |> List.sort)
+        }
+        |> unit
+
+    [<StepDefinition("^the steps read are (.*)$")>]
+    member _.StepsRead(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "the steps read"

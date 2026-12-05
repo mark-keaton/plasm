@@ -239,6 +239,45 @@ type CompositeKeySteps(w: World) =
         }
         |> unit
 
+    [<StepDefinition("^I read the keyed Issues whose key is in the list (\\w+#\\d+) and (\\w+#\\d+)$")>]
+    member _.InList(a: string, b: string) =
+        let keys = [ key a; key b ]
+        readAll (plasm { for i in tableOf<Issue> do where (List.contains i.Id keys); orderBy i.Id.Repo; thenBy i.Id.Number })
+
+    [<StepDefinition("^I read the keyed Issues whose key is in a prepared list, once of (\\w+#\\d+) and once of (\\w+#\\d+) and (\\w+#\\d+)$")>]
+    member _.InPreparedList(a: string, b: string, c: string) =
+        task {
+            let byKeys =
+                Query.prepare (fun (keys: Arg<IssueKey list>) ->
+                    plasm { for i in tableOf<Issue> do where (List.contains i.Id keys.Value); orderBy i.Id.Repo; thenBy i.Id.Number })
+
+            w.MarkCommands()
+            let! first = repo().All(byKeys [ key a ])
+            let! second = repo().All(byKeys [ key b; key c ])
+            w.Set("keyedLists", (ok first |> List.map show, ok second |> List.map show))
+        }
+        |> unit
+
+    [<StepDefinition("^the first read is (\\w+#\\d+ \"[^\"]+\"), the second (\\w+#\\d+ \"[^\"]+\") and (\\w+#\\d+ \"[^\"]+\")$")>]
+    member _.ListsRead(a: string, b: string, c: string) =
+        equal ([ a ], [ b; c ]) (w.Get<string list * string list> "keyedLists") "the two reads"
+
+    [<StepDefinition("^both reads send the same command, one list a part of the key$")>]
+    member _.SameCommand() =
+        match w.CommandsSinceMark with
+        | [ x; y ] ->
+            equal x.Sql y.Sql "the two commands"
+            equal (2, 2) (x.Parameters.Length, y.Parameters.Length) $"the parameters of {x.Sql}"
+        | other -> failwith $"%A{other |> List.map (fun c -> c.Sql)}"
+
+    [<StepDefinition("^I read the keyed Issues whose key is in an empty list$")>]
+    member _.InEmptyList() =
+        let keys: IssueKey list = []
+        readAll (plasm { for i in tableOf<Issue> do where (List.contains i.Id keys) })
+
+    [<StepDefinition("^no keyed Issue is read$")>]
+    member _.NoneRead() = equal [] (read ()) "issues"
+
     [<StepDefinition("^the query's condition compares \"(\\w+)\" and \"(\\w+)\"$")>]
     member _.Compares(a: string, b: string) =
         let sql = firstSql ()

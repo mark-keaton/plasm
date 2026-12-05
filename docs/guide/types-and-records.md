@@ -66,8 +66,12 @@ key, `<record>_<part>`. A whole key compared with `=` against another row's
 key of the same type, in a condition (`s.Id.Release = r.Id` in `exists`), a
 join's `on`, or through an optional one (`r.Follows = Some p.Id`), is each part
 compared with its own; `List.exists` and `List.forall` over an owned list tie
-its rows to the owner by every part. A value of several columns that is not a
-key is not compared with another row's: that is refused, naming it. Not yet: an owned list of records keyed by several
+its rows to the owner by every part. `List.contains i.Id keys` finds the
+records of a list of keys, sent as one list a part, so a prepared query's
+list is the same command whatever its length; `BuildQuery.pageEach` over a
+key of several parts pages each value of all its parts. A value of several
+columns that is not a key is not compared with another row's: that is
+refused, naming it. Not yet: an owned list of records keyed by several
 parts, refused by name.
 
 ## Validated values

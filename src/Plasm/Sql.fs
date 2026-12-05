@@ -320,9 +320,10 @@ module internal Sql =
         | DistinctFrom of Expr * Expr
         /// Rows of several columns (a key of several parts) among the rows the
         /// lists make, one list a column, each sent as one parameter as the
-        /// dialect sends a list; `casts` name the database type each list's
-        /// elements are cast to.
-        | RowsInLists of columns: Expr list * lists: Array list * casts: string list option list
+        /// dialect sends a list; a list is an array, or a Bound resolving to
+        /// one (a prepared argument's); `casts` name the database type each
+        /// list's elements are cast to.
+        | RowsInLists of columns: Expr list * lists: obj list * casts: string list option list
         /// Membership in a list sent as one parameter (a prepared query's list
         /// argument, a Sql.Bound resolving to an array), as the dialect sends a
         /// list; `cast` names the database type its elements are cast to.
@@ -752,7 +753,16 @@ module internal Sql =
                 r.Operand(b, false)
             | RowsInLists(columns, lists, casts) ->
                 let sent =
-                    List.map2 (fun (l: Array) (c: string list option) -> r.Param(d.ListValue(r.Held l :?> Array)), c |> Option.bind (fun t -> castName d t true)) lists casts
+                    List.map2
+                        (fun (l: obj) (c: string list option) ->
+                            let value =
+                                match l with
+                                | :? Bound as b -> box (Bound((fun args -> d.ListValue(r.Held(b.Resolve args) :?> Array)), b.Label))
+                                | v -> d.ListValue(r.Held v :?> Array)
+
+                            r.Param value, c |> Option.bind (fun t -> castName d t true))
+                        lists
+                        casts
 
                 w "("
                 d.RowsIn(w, columns |> List.map (fun c () -> r.Expr c), sent)

@@ -135,6 +135,13 @@ Feature: A program builds a query at run time from declared fields
       When I read the Payments over 15 of both Orders, newest first, one of each Order
       Then the Payments are "first: 30; second: "
 
+    Scenario: Each value of a key of several parts is paged apart
+      Given the releases' tables, made by Ddl
+      And the releases core#1 "1.0", core#2 "2.0" following core#1, and web#1 "w1"
+      And the steps core#1 1 "build", core#1 2 "ship", core#2 1 "build" and web#1 1 "ship"
+      When I read the steps, last first, one of each value of Step.Id.Release
+      Then the steps read are "1.0: ship", "2.0: build" and "w1: ship"
+
     Scenario: A page of each value needs an order
       When I build the Payments two of each Order, without an order
       Then the built Payments query is refused with "take/skip on Payment requires an explicit ordering"
