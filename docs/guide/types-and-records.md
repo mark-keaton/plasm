@@ -69,7 +69,10 @@ compared with its own; `List.exists` and `List.forall` over an owned list tie
 its rows to the owner by every part. `List.contains i.Id keys` finds the
 records of a list of keys, sent as one list a part, so a prepared query's
 list is the same command whatever its length; `BuildQuery.pageEach` over a
-key of several parts pages each value of all its parts. A value of several
+key of several parts pages each value of all its parts. A whole key, or a
+reference to one, is selected as a value of its type (`select r.Id`), read
+from its parts' columns, and grouped by as every part
+(`groupBy s.Id.Release; select (s.Id.Release, Agg.count ())`). A value of several
 columns that is not a key is not compared with another row's: that is
 refused, naming it.
 

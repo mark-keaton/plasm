@@ -14,6 +14,10 @@ Feature: A key of several parts ties rows as a key of one does
   several columns that is not a key (Release.Window) is not compared with
   another row's: that is refused, naming it.
 
+  A whole key of several parts is selected as a value of its type, read from
+  its parts' columns, and grouped by as every part; a value of several
+  columns that is not a key is selected only through its fields.
+
   A let! load is tied to its outer record by one or more equalities of an
   inner column with an outer one, read by the resolver a condition reads by; a
   whole key of several parts counts as its parts, paired in order. It reads
@@ -95,3 +99,17 @@ Feature: A key of several parts ties rows as a key of one does
     Scenario: A load tied by a value of several columns that is not a key is refused, naming it
       When I explain the releases with the releases of the same window, loaded through Release.Window
       Then the comparison is refused, saying "Release.Window is a value stored in several columns (window_opens, window_closes), which a load is not tied by: tie it by one of its fields"
+
+  Rule: A whole key selected and grouped by
+
+    Scenario: The keys of the releases named "1.0" and "w1", selected whole
+      When I select the keys of the releases named "1.0" and "w1"
+      Then the keys selected are core#1 and web#1
+
+    Scenario: Each release's key with its number of steps, grouped by Step.Id.Release
+      When I count the steps grouped by Step.Id.Release
+      Then the releases' step counts are "core#1: 2", "core#2: 1" and "web#1: 1"
+
+    Scenario: A value of several columns that is not a key, selected, is refused, naming it
+      When I explain the windows of the releases, selected
+      Then the comparison is refused, saying "Release.Window is a Span stored in several columns; select its fields, or the whole Release"

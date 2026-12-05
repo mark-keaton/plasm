@@ -2607,9 +2607,17 @@ let private core (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr op
                 let sql = scalar c x
                 sql, (if isExact ctx.Model x.Type then Sql.Exact sql else sql)
 
+            // A whole key of several parts groups as every part
+            // (key-ties.feature).
+            let keys (x: Expr) =
+                match x with
+                | SeveralColumns c (_, b, f) when holdsKey ctx.Model f ->
+                    f.Parts |> List.map (fun p -> let sql = Sql.Column(b.Alias, p.Name) in sql, sql)
+                | x -> [ key x ]
+
             match body with
-            | NewTuple xs -> xs |> List.map key
-            | x -> [ key x ])
+            | NewTuple xs -> xs |> List.collect keys
+            | x -> keys x)
 
     let groups = keyed |> List.map fst
 
@@ -2932,6 +2940,11 @@ let rec projection (model: Model) (vol: bool ref) (def: QueryDef) (select: Expr 
             // A union with fields: every column of its cases, so that whichever
             // case a row holds is read whole (union-fields.feature).
             | RowField ctx (b, f) when f.Composite && f.Union.IsSome ->
+                let columns = f.Parts |> List.map (fun p -> add (Sql.readPart p (Sql.Column(b.Alias, p.Name))) $"{b.Schema.Name}.{f.Name}", p.ProviderType)
+                Parts(columns, f.FromColumns, b.Schema.Name, f.Name)
+            // A whole key of several parts, or a reference to one: every
+            // part's column, read back as the key (key-ties.feature).
+            | RowField ctx (b, f) when f.Value.IsSome && holdsKey ctx.Model f ->
                 let columns = f.Parts |> List.map (fun p -> add (Sql.readPart p (Sql.Column(b.Alias, p.Name))) $"{b.Schema.Name}.{f.Name}", p.ProviderType)
                 Parts(columns, f.FromColumns, b.Schema.Name, f.Name)
             | RowField ctx (b, f) when f.Value.IsSome ->

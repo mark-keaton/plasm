@@ -171,6 +171,47 @@ type KeyTieSteps(w: World) =
 
         w.Set("tiePlan", plan)
 
+    // -- A whole key selected and grouped by ----------------------------------
+
+    member private _.Shown(k: ReleaseKey) =
+        let p = Ties.projects |> Map.findKey (fun _ v -> v = k.Project)
+        $"{p}#{k.Number}"
+
+    [<StepDefinition("^I select the keys of the releases named \"(.*)\" and \"(.*)\"$")>]
+    member this.SelectKeys(a: string, b: string) =
+        task {
+            let! r = repo().All(plasm { for r in tableOf<Release> do where (r.Name = a || r.Name = b); orderBy r.Name; select r.Id })
+            w.Set("tieKeys", ok r |> List.map this.Shown)
+        }
+        |> unit
+
+    [<StepDefinition("^the keys selected are (.*)$")>]
+    member _.KeysSelected(expected: string) =
+        equal (expected.Replace(" and ", ", ").Split(", ") |> List.ofArray) (w.Get<string list> "tieKeys") "the keys"
+
+    [<StepDefinition("^I count the steps grouped by Step\\.Id\\.Release$")>]
+    member this.Count() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for s in tableOf<Step> do
+                        groupBy s.Id.Release
+                        select (s.Id.Release, Agg.count ())
+                    }
+                )
+
+            w.Set("tieCounts", ok r |> List.map (fun (k, n) -> $"{this.Shown k}: {n}") |> List.sort)
+        }
+        |> unit
+
+    [<StepDefinition("^the releases' step counts are (.*)$")>]
+    member _.Counts(expected: string) = equal (quoted expected) (w.Get<string list> "tieCounts") "the counts"
+
+    [<StepDefinition("^I explain the windows of the releases, selected$")>]
+    member _.Windows() =
+        w.Set("tiePlan", Repo(Ties.model (), w.Db.Provider).Explain(plasm { for r in tableOf<Release> do select r.Window }))
+
     [<StepDefinition("^the comparison is refused, saying \"(.*)\"$")>]
     member _.Refused(text: string) =
         match w.Get<Result<QueryPlan, TranslationError>> "tiePlan" with
