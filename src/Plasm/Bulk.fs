@@ -154,7 +154,7 @@ module internal BulkExec =
                             Sql.DoUpdate(ok (Translate.conflictTarget model t on), ok (Translate.conflictUpdate model vol t change)))
 
                 let returning = Sql.returningFields schema.Table schema.Fields
-                let perCommand = max 1 (maxParameters / max 1 (cols |> List.sumBy (fun f -> f.Parts.Length)))
+                let perCommand = max 1 (maxParameters / max 1 (cols |> List.sumBy (fun f -> f.Written.Length)))
 
                 rows
                 |> List.chunkBySize perCommand
@@ -169,7 +169,7 @@ module internal BulkExec =
                         Sql.renderInsertMany
                             dialect
                             { Table = schema.Table
-                              Columns = cols |> List.collect (fun f -> f.Parts |> List.map (fun p -> p.Name))
+                              Columns = cols |> List.collect (fun f -> f.Written |> List.map (fun p -> p.Name))
                               Rows = values
                               OnConflict = onConflict
                               Returning = returning },

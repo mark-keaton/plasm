@@ -73,6 +73,18 @@ key of several parts pages each value of all its parts. A value of several
 columns that is not a key is not compared with another row's: that is
 refused, naming it.
 
+A reference to a key of several parts may share a column with its record's
+own key, where `[<Column>]` names it: an order keyed by
+`{ Tenant: string; Number: int }` refers to its customer, in the same tenant,
+with `[<Column("tenant", "customer_number")>] Customer: CustomerKey`. The
+column is declared and written once, from the key, and read for both; a
+customer of another tenant is refused before anything is sent, "Order.Customer.Tenant
+is globex and Order.Id.Tenant is acme: they share the column tenant". The
+foreign key is over (tenant, customer_number), and its violation is the
+Customer field's error. An optional reference, a field that is not a
+reference, or parts of different types sharing a column are refused, "Id and
+Customer both map to the column tenant".
+
 A record keyed by several parts can be owned: its key holds its owner's,
 `{ Id: { Ticket: TicketKey; Position: int }; Text: string }` in `Ticket.Tasks`,
 and that part is the reference to the owner. It is read with the owner in one

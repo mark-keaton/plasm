@@ -339,7 +339,16 @@ module internal JsonDoc =
                         | None -> Ok(make (values |> List.map (function Ok x -> x | Error _ -> null) |> Array.ofList))
                 | _ -> Error $"{path}: expected an object, found {describe node}"
 
-type internal FieldMap =
+/// A column a reference over several columns shares with its record's key
+/// (shared-key-columns.feature): Order.Customer's tenant is Order.Id's.
+type internal SharedColumn =
+    { Column: string
+      /// The part of the reference stored there, from the field (Tenant).
+      Path: string
+      /// The part of the key stored there, from the record (Id.Tenant).
+      KeyPath: string }
+
+and internal FieldMap =
     { Name: string
       Index: int
       Column: string
@@ -373,7 +382,10 @@ type internal FieldMap =
       /// For a list of scalars, stored as one array column
       /// (array-columns.feature): the elements' domain type. Mapping then
       /// turns the list into an array of the elements' provider values.
-      Array: Type option }
+      Array: Type option
+      /// The columns of Parts the record's key holds and writes, which this
+      /// field reads but never writes (shared-key-columns.feature).
+      Shares: SharedColumn list }
 
     /// Field value (possibly an option) to a provider value or DBNull.
     member f.ToDb(value: obj) : obj =
@@ -422,6 +434,12 @@ type internal FieldMap =
             [ { Name = f.Column
                 ProviderType = f.ProviderType
                 Mapping = f.Mapping } ]
+
+    /// The columns of Parts this field writes: every one but those it shares
+    /// with the key.
+    member f.Written: ColumnPart list =
+        if f.Shares.IsEmpty then f.Parts
+        else f.Parts |> List.filter (fun p -> not (f.Shares |> List.exists (fun s -> s.Column = p.Name)))
 
     /// Stored in more than one column (a union with fields, or a value).
     member f.Composite = f.Union.IsSome || f.Value.IsSome

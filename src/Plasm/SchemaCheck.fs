@@ -43,7 +43,7 @@ module internal ColumnChecks =
     /// Each column's check, the enums' first: field, column part, constraint
     /// name `<table>_<column>_check` (unquoted), the check.
     let expected (dialect: ISqlDialect) (s: SchemaInfo) =
-        let columns = [ for f in s.Fields do for p in f.Parts -> f, p, holds f p ]
+        let columns = [ for f in s.Fields do for p in f.Written -> f, p, holds f p ]
         let isEnum (_, _, h) = match h with ColumnHolds.Enum _ -> true | _ -> false
 
         [ for f, p, h in (columns |> List.filter isEnum) @ (columns |> List.filter (isEnum >> not)) do
@@ -769,7 +769,8 @@ module internal Ddl =
         for s in schemas do
             let columns =
                 [ for f in s.Fields do
-                      for p in f.Parts do
+                      // A column shared with the key is declared once, as the key's.
+                      for p in f.Written do
                           let required = f.Requires p.Name
 
                           let key =

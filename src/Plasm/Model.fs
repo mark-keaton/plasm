@@ -370,7 +370,8 @@ module Model =
           Union = None
           Value = None
           Json = None
-          Array = None }
+          Array = None
+          Shares = [] }
 
     /// A union with fields (one no scalar mapping or convention covers), stored
     /// across columns (union-fields.feature).
@@ -1070,7 +1071,8 @@ module Model =
                                   Union = None
                                   Value = None
                                   Json = None
-                                  Array = None }
+                                  Array = None
+                                  Shares = [] }
 
             for a in def.Assocs do
                 if not (shape.Fields |> Array.exists (fun f -> f.Name = a.Property.Name)) then
@@ -1135,12 +1137,52 @@ module Model =
             let stored =
                 fieldArr |> Array.collect (fun f -> f.Parts |> List.map (fun p -> p.Name, f.Name) |> Array.ofList)
 
+            // A column a required reference to a key of several parts shares
+            // with this record's key, for parts of one type
+            // (shared-key-columns.feature): the key writes it. Any other
+            // sharing is refused.
+            let rec leaves (path: string) (g: FieldMap) : (string * string) list =
+                match g.Value with
+                | Some v -> v.Fields |> List.collect (fun sf -> leaves (if path = "" then sf.Name else $"{path}.{sf.Name}") sf)
+                | None -> g.Parts |> List.map (fun p -> p.Name, path)
+
+            let refersToKey (f: FieldMap) =
+                f.Value.IsSome
+                && defs.Values |> Seq.exists (fun d -> match d.Key with Some(k, _) -> k.PropertyType = f.ScalarType | None -> false)
+
+            let shares = Dictionary<string, ResizeArray<SharedColumn>>()
+
             for column, sharing in stored |> Array.groupBy fst do
                 let owners = sharing |> Array.map snd |> Array.distinct
 
                 if owners.Length > 1 then
-                    let names = owners |> String.concat " and "
-                    err None $"{names} both map to the column {column}; give each field its own column"
+                    let shared =
+                        match key, owners with
+                        | Some k, [| a; b |] when k.Composite && (a = k.Name || b = k.Name) ->
+                            let f = fieldArr |> Array.find (fun x -> x.Name = (if a = k.Name then b else a))
+                            let part (g: FieldMap) = g.Parts |> List.find (fun p -> p.Name = column)
+
+                            match leaves k.Name k |> List.tryFind (fun (c, _) -> c = column),
+                                  leaves "" f |> List.tryFind (fun (c, _) -> c = column) with
+                            | Some(_, keyPath), Some(_, path) when
+                                not f.IsOption && refersToKey f && (part f).ProviderType = (part k).ProviderType
+                                ->
+                                Some(f.Name, ({ Column = column; Path = path; KeyPath = keyPath }: SharedColumn))
+                            | _ -> None
+                        | _ -> None
+
+                    match shared with
+                    | Some(name, sc) ->
+                        match shares.TryGetValue name with
+                        | true, l -> l.Add sc
+                        | _ -> shares.[name] <- ResizeArray [ sc ]
+                    | None ->
+                        let names = owners |> String.concat " and "
+                        err None $"{names} both map to the column {column}; give each field its own column"
+
+            for KeyValue(name, scs) in shares do
+                let i = fieldArr |> Array.findIndex (fun f -> f.Name = name)
+                fieldArr.[i] <- { fieldArr.[i] with Shares = List.ofSeq scs }
 
             if errors.Count > 0 then
                 Error(List.ofSeq errors)

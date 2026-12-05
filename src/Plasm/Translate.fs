@@ -2507,7 +2507,8 @@ let rootSelect (model: Model) (vol: bool ref) (def: QueryDef) : Result<Sql.Selec
         | Some(key, skip, take) ->
             // Numbered with the stored columns, read as the record's outside.
             let binding = { Alias = alias; Schema = schema; Optional = false }
-            let plain = [ for f in schema.Fields do for part in f.Parts -> Sql.Column(alias, part.Name), part.Name ]
+            // A column shared with the key once (shared-key-columns.feature).
+            let plain = [ for f in schema.Fields do for part in f.Written -> Sql.Column(alias, part.Name), part.Name ]
 
             let inner =
                 { Sql.select (Sql.Table(schema.Table, alias)) with
@@ -3671,9 +3672,10 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                         | _ -> ranked }
             else
                 // Per outer value: number each one's rows in the inner order.
+                // A column shared with the key once (shared-key-columns.feature).
                 let plain =
                     [ for f in target.Fields do
-                          for part in f.Parts -> Sql.Column(alias, part.Name), part.Name ]
+                          for part in f.Written -> Sql.Column(alias, part.Name), part.Name ]
 
                 let numbered = { filtered with Columns = plain @ [ Sql.RowNumber(partition, ranked), "__rn" ] }
 

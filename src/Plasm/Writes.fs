@@ -280,6 +280,35 @@ let rec check (model: Model) (held: obj -> string option) (s: CsState) : CsState
                     | Some why -> st <- err st f.Name (FieldErrorKind.Custom "unstorable") why
                     | None -> ()
 
+    // A reference sharing a column with the key holds there what the key
+    // holds (shared-key-columns.feature): the key writes it, so a reference
+    // that differs is refused, naming both.
+    let keyHeld =
+        match s.Action, s.Data with
+        | ChangeAction.Insert, Some d -> Some (schema.Shape.Deconstruct d).[schema.Key.Index]
+        | _ -> keyValue schema s
+
+    match keyHeld with
+    | Some k when not (isNull k) ->
+        let keyColumns = List.zip (schema.Key.Parts |> List.map (fun p -> p.Name)) (schema.Key.ToColumns k)
+
+        for f, v in written do
+            if not f.Shares.IsEmpty && not (isNull v) then
+                let held = List.zip (f.Parts |> List.map (fun p -> p.Name)) (f.ToColumns v)
+
+                for sc in f.Shares do
+                    let mine = held |> List.find (fun (c, _) -> c = sc.Column) |> snd
+                    let keys = keyColumns |> List.find (fun (c, _) -> c = sc.Column) |> snd
+
+                    if not (Object.Equals(mine, keys)) then
+                        st <-
+                            err
+                                st
+                                f.Name
+                                (FieldErrorKind.Custom "shared")
+                                $"{schema.Name}.{f.Name}.{sc.Path} is {mine} and {schema.Name}.{sc.KeyPath} is {keys}: they share the column {sc.Column}"
+    | _ -> ()
+
     let children =
         s.Children
         |> List.map (fun w ->

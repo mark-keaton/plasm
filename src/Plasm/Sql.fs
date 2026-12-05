@@ -557,12 +557,24 @@ module internal Sql =
 
     /// Each column a field is stored in, with the parameter its value stores
     /// there: one column, or a union's several (union-fields.feature).
+    /// A column the field shares with the key is the key's to write
+    /// (shared-key-columns.feature).
     let fieldColumns (f: FieldMap) (value: obj) : (string * Expr) list =
         List.map2 (fun (p: ColumnPart) v -> p.Name, partValue p v) f.Parts (f.ToColumns value)
+        |> List.filter (fun (c, _) -> not (f.Shares |> List.exists (fun s -> s.Column = c)))
 
     /// Every column of some fields, each read as `readPart` reads it.
+    /// A column a field shares with the key (shared-key-columns.feature) is
+    /// read again for the field under a name of its own, `<column>__<field>`,
+    /// so that a query wrapped around this one names each column once.
     let readFields (table: string) (fields: FieldMap seq) =
-        fields |> Seq.collect (fun f -> f.Parts |> List.map (fun p -> readPart p (Column(table, p.Name)), p.Name)) |> List.ofSeq
+        fields
+        |> Seq.collect (fun f ->
+            f.Parts
+            |> List.map (fun p ->
+                let alias = if f.Shares |> List.exists (fun s -> s.Column = p.Name) then $"{p.Name}__{f.Column}" else p.Name
+                readPart p (Column(table, p.Name)), alias))
+        |> List.ofSeq
 
     /// RETURNING every column of a table's fields.
     let returningFields (table: string) (fields: FieldMap seq) = readFields table fields
