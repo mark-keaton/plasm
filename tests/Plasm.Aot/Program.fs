@@ -307,7 +307,7 @@ let main argv =
             all (plasm { for x in tableOf<Shipment> do orderBy x.Id.Carrier; thenBy x.Id.Number }) shipment)
 
         step "a let! tied by a whole key of several parts, selecting" (fun () ->
-            selected Queries.shipmentStatuses (fun r -> r.Carrier + " " + String.Join("/", r.Statuses)))
+            selected Queries.shipmentStatuses (fun r -> r.Shipment.Id.Carrier + "#" + string r.Shipment.Id.Number + " " + String.Join("/", r.Statuses)))
 
         step "a let! tied by two equalities, a part each" (fun () ->
             selected Queries.shipmentsOfSameKey (fun r -> shipment r.Shipment + " = " + String.Join("/", r.Same |> List.map shipment)))

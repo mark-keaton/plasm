@@ -273,7 +273,7 @@ let shipmentStatuses =
 
             let! statuses = plasm { for y in tableOf<Shipment> do where (y.Id = x.Id); select y.Status }
 
-            return {| Carrier = x.Id.Carrier; Statuses = statuses |}
+            return {| Shipment = x; Statuses = statuses |}
     }
 
 /// The same tie written as two equalities, one a part each: matched by the
