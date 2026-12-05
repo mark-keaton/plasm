@@ -67,3 +67,4 @@ features/pg-enums.feature	*FieldlessUnionsStoredAsPostgreSQLEnumTypesFeature*	po
 features/fsi.feature	*UsingPlasmFromFInteractiveFeature*
 features/division-by-zero.feature	*ADivisionByZeroFailsOnEveryDatabaseFeature*
 features/csharp-outcomes.feature	*ACHostIsGivenOneOfTheCasesAnOutcomeCanHaveFeature*
+features/key-ties.feature	*AKeyOfSeveralPartsTiesRowsAsAKeyOfOneDoesFeature*

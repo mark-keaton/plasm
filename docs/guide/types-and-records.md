@@ -62,7 +62,12 @@ part; each level is loaded in one command, with the owners' keys sent as an
 array per part. An upsert, or an insert of the missing records, takes the
 whole key as its conflict target, every part. A linked list joins such
 records on either side: the join table has a column per part of each side's
-key, `<record>_<part>`. Not yet: an owned list of records keyed by several
+key, `<record>_<part>`. A whole key compared with `=` against another row's
+key of the same type, in a condition (`s.Id.Release = r.Id` in `exists`), a
+join's `on`, or through an optional one (`r.Follows = Some p.Id`), is each part
+compared with its own; `List.exists` and `List.forall` over an owned list tie
+its rows to the owner by every part. A value of several columns that is not a
+key is not compared with another row's: that is refused, naming it. Not yet: an owned list of records keyed by several
 parts, refused by name.
 
 ## Validated values

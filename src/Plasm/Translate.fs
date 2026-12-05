@@ -670,6 +670,59 @@ let (|RowField|_|) (ctx: Ctx) (e: Expr) =
     | RowPath ctx (b, f, _) -> Some(b, f)
     | _ -> None
 
+/// An expression with any Some around it taken off: an optional column
+/// compared with a plain one (o.CustomerId = Some c.Id) still reads the column.
+let rec internal unwrapSome (e: Expr) =
+    match e with
+    | NewUnionCase(c, [ x ]) when c.Name = "Some" && c.DeclaringType.IsGenericType && c.DeclaringType.GetGenericTypeDefinition() = typedefof<option<_>> -> unwrapSome x
+    | e -> e
+
+/// The path an expression reads below its row (Id.Release, Home.City).
+let rec internal pathOf (e: Expr) =
+    match e with
+    | PropertyGet(Some(Var _), p, []) -> p.Name
+    | PropertyGet(Some x, p, []) -> $"{pathOf x}.{p.Name}"
+    | _ -> string e
+
+/// A value of several columns a row reads (a key of several parts, a
+/// reference to one, a plain value), Some taken off: the expression, its
+/// binding and its field (key-ties.feature).
+let (|SeveralColumns|_|) (ctx: Ctx) (e: Expr) =
+    match unwrapSome e with
+    | RowPath ctx (b, f, _) as read when f.Value.IsSome -> Some(read, b, f)
+    | _ -> None
+
+/// Whether a field of several columns holds a key: a key of several parts,
+/// a reference to one, or a value of a type that is a record's key.
+let internal holdsKey (model: Model) (f: FieldMap) =
+    f.Value.IsSome
+    && (f.References.IsSome
+        || model.Schemas.Values |> Seq.exists (fun s -> s.Key.Value.IsSome && s.Key.ScalarType = f.ScalarType))
+
+/// Two keys of several parts compared whole (key-ties.feature): each part
+/// with its own, in order, all of them together. With an optional side, F#'s
+/// equality (None = None) is each part IS NOT DISTINCT FROM its own. A value
+/// of several columns that is not a key is refused, naming it.
+let internal keysEqual (model: Model) (l: Expr * Binding * FieldMap) (r: Expr * Binding * FieldMap) (negate: bool) : Sql.Expr =
+    let refuse (e: Expr, b: Binding, f: FieldMap) =
+        let columns = f.Parts |> List.map (fun p -> p.Name) |> String.concat ", "
+        fail e $"{b.Schema.Name}.{pathOf e} is a {f.ScalarType.Name} stored in several columns ({columns}), which is compared with another row's only as a key: compare its fields one by one"
+
+    let (_, lb, lf), (_, rb, rf) = l, r
+    if not (holdsKey model lf) then refuse l
+    if not (holdsKey model rf) then refuse r
+
+    let optional = lf.IsOption || rf.IsOption
+
+    let equal =
+        List.zip lf.Parts rf.Parts
+        |> List.map (fun (x, y) ->
+            let cx, cy = Sql.Column(lb.Alias, x.Name), Sql.Column(rb.Alias, y.Name)
+            if optional then Sql.NotDistinctFrom(cx, cy) else Sql.Binary("=", cx, cy))
+        |> Sql.conj
+
+    if negate then Sql.Not equal else equal
+
 /// A document, or a part of one, in the row (json-columns.feature): its SQL
 /// and its shape. Reading through an optional document's .Value is refused.
 let rec (|JsonPath|_|) (ctx: Ctx) (e: Expr) : (Sql.Expr * JsonShape) option =
@@ -1604,6 +1657,9 @@ and equality ctx (whole: Expr) (a: Expr) (b: Expr) (negate: bool) : Sql.Expr =
                 else
                     Sql.Binary((if negate then "<>" else "="), lhs, rhs)
         | true, true ->
+            match a, b with
+            | SeveralColumns ctx l, SeveralColumns ctx r -> keysEqual ctx.Model l r negate
+            | _ ->
             let l, r = scalar ctx a, scalar ctx b
 
             if Reflection.isOption a.Type || Reflection.isOption b.Type then
@@ -2222,6 +2278,9 @@ let private joinSpace (ctx: Ctx) (def: QueryDef) (select: Expr option) (root: Sc
             let on =
                 match outerKey, innerKey with
                 | NewTuple xs, NewTuple ys when xs.Length = ys.Length -> List.map2 equal xs ys |> Sql.conj
+                // A key of several parts on each side: each part with its own
+                // (key-ties.feature).
+                | SeveralColumns outerCtx x, SeveralColumns innerCtx y -> keysEqual ctx.Model x y false
                 | x, y ->
                     if not (isRowDependent outerCtx x) || not (isRowDependent innerCtx y) then
                         fail j.InnerKey "both sides of a join condition must read the joined sources"
@@ -3240,25 +3299,13 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
 
         let mentionsOuter (e: Expr) = e.GetFreeVars() |> Seq.contains o
 
-        // A column, or Some of one: an optional column compared with a plain
-        // one (o.CustomerId = Some c.Id) is still one equality of two columns.
-        // Each side is read by RowPath, the resolver a condition reads by
-        // (value-field-loads.feature): a field, a part of the key, a value's
-        // field.
-        let rec unwrapSome (e: Expr) =
-            match e with
-            | NewUnionCase(c, [ x ]) when c.Name = "Some" && c.DeclaringType.IsGenericType && c.DeclaringType.GetGenericTypeDefinition() = typedefof<option<_>> -> unwrapSome x
-            | e -> e
-
+        // A column, or Some of one (unwrapSome): an optional column compared
+        // with a plain one (o.CustomerId = Some c.Id) is still one equality of
+        // two columns. Each side is read by RowPath, the resolver a condition
+        // reads by (value-field-loads.feature): a field, a part of the key, a
+        // value's field.
         let innerBinding = { Alias = "inner"; Schema = target; Optional = false }
         let outerBinding = { Alias = "outer"; Schema = outerSchema; Optional = false }
-
-        // The path an expression reads below its row (Id.Release, Home.City).
-        let rec pathOf (e: Expr) =
-            match e with
-            | PropertyGet(Some(Var _), p, []) -> p.Name
-            | PropertyGet(Some x, p, []) -> $"{pathOf x}.{p.Name}"
-            | _ -> string e
 
         let side (ctx: Ctx) (e: Expr) =
             let e = unwrapSome e

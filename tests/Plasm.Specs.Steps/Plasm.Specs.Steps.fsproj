@@ -73,6 +73,7 @@
     <Compile Include="QueryCountSteps.fs" />
     <Compile Include="ListMapSteps.fs" />
     <Compile Include="ValueFieldLoadSteps.fs" />
+    <Compile Include="KeyTieSteps.fs" />
     <!-- After the steps whose models its scenarios use (arrays, enums, keys of several parts). -->
     <Compile Include="ProviderSteps.fs" />
     <Compile Include="ExactSteps.fs" />
