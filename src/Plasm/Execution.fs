@@ -1036,7 +1036,7 @@ let readProjection (s: Session) (model: Model) (select: Sql.Select) (shape: Tran
 /// returns each parent row's list.
 let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IReadOnlyList<obj[]>) (l: Planner.IncludingLevel) : Round<obj[] -> obj> =
     let parts = l.Parts
-    let valueOf (r: obj[]) = keyOf parts.OuterField (parts.OuterValue r)
+    let valueOf (r: obj[]) = parts.OuterKey r
     let keys = HashSet<obj>()
 
     for r in parents do
@@ -1059,16 +1059,16 @@ let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IRe
         | Some shape ->
             // Each row is (the selected value, the matching column's value).
             batches
-            |> List.map (fun batch -> projection s model (parts.Build(providerArray parts.MatchField batch)) shape parts.Target.Name)
+            |> List.map (fun batch -> projection s model (parts.Build(parts.Batch batch)) shape parts.Target.Name)
             |> Round.all
             |> Round.map (fun gots ->
                 for got in gots do
                     for row in got do
                         let value, key = unbox<obj * obj> row
-                        add (keyOf parts.MatchField key) value)
+                        add (parts.MatchKeyOf(key :?> obj[])) value)
         | None ->
             batches
-            |> List.map (fun batch -> Round.rows s (Sql.renderSelect s.Provider.Dialect (parts.Build(providerArray parts.MatchField batch))) (readEntity parts.Target))
+            |> List.map (fun batch -> Round.rows s (Sql.renderSelect s.Provider.Dialect (parts.Build(parts.Batch batch))) (readEntity parts.Target))
             |> Round.all
             |> Round.bind (fun gots ->
                 let childRows =
@@ -1092,7 +1092,7 @@ let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IRe
                         | None -> fun (cr: obj[]) -> parts.Target.Shape.Construct cr
 
                     for cr in childRows do
-                        add (keyOf parts.MatchField (parts.MatchValue cr)) (element cr)))
+                        add (parts.MatchKey cr) (element cr)))
 
     // A list of the items, or for a let! of referredBy an option of the
     // one. The tie is the inner key, which proves at most one
@@ -1110,10 +1110,10 @@ let rec private level (s: Session) (model: Model) (batchSize: int) (parents: IRe
                 raise (
                     MaterializationFailure
                         { Record = outer
-                          Property = parts.OuterField.Name
+                          Property = parts.OuterNames
                           Value = $"{items.Count} rows"
                           Message =
-                            $"a let! of referredBy found {items.Count} {parts.Target.Name}s for one {outer} (its {parts.OuterField.Name} is {key}) where its tie on {parts.Target.Name}.{parts.MatchField.Name} proves at most one; the database holds more than the model says (is a unique constraint missing?)" }
+                            $"a let! of referredBy found {items.Count} {parts.Target.Name}s for one {outer} (its {parts.OuterNames} is {parts.Show key}) where its tie on {parts.Target.Name}.{parts.MatchNames} proves at most one; the database holds more than the model says (is a unique constraint missing?)" }
                 )
 
             if items.Count = 0 then

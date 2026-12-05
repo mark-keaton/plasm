@@ -9,10 +9,11 @@ Feature: A load is tied through what exists reads, a value's field among them
 
   A load's tie and a query's conditions read a column by one resolver: a
   field, a part of the record's key, or a field of a value the row stores
-  (p.Home.City). A load is tied by one equality of two such columns, and
+  (p.Home.City). A load is tied by equalities of two such columns, and
   reads its records in one more command for every outer record at once. A
-  tie of a key of several columns (s.Id.Release) is not one column: it is
-  refused, naming it, and saying to tie by one part of it.
+  key of several columns (s.Id.Release) ties as its parts do
+  (key-ties.feature); a value of several columns that is not a key ties
+  nothing: it is refused, naming it, and saying to tie by one of its fields.
 
   # City   = { Id: CityId; Name }                                   table cities
   # Person = { Id: PersonId; Home: { Street; City: CityId; Near }; Work: Address option }  table people
@@ -29,6 +30,6 @@ Feature: A load is tied through what exists reads, a value's field among them
     When I read the names of the cities someone lives in, through Person.Home.City in exists
     Then the city names are "Leeds" and "York"
 
-  Scenario: A load tied by a key of several columns is refused, naming it
-    When I explain the releases with their steps, loaded through Step.Id.Release
-    Then the load is refused, saying "Step.Id.Release is a key of several columns (project, number), which a load is not tied by: tie it by one part of it"
+  Scenario: A load tied by a whole value of several columns is refused, naming it
+    When I explain the people with their neighbours, loaded through Person.Home
+    Then the load is refused, saying "Person.Home is a value stored in several columns (home_street, home_city, home_near), which a load is not tied by: tie it by one of its fields"

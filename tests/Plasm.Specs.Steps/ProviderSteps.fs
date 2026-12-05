@@ -81,6 +81,27 @@ type ProviderSteps(w: World) =
         let sql = w.Get<string> "sql"
         check (sql.Contains "IN (SELECT l0.value, l1.value FROM json_each(@p0) AS l0 JOIN json_each(@p1) AS l1 ON l1.key = l0.key)" && not (sql.Contains "unnest")) sql
 
+    [<StepDefinition("I explain, with a dialect that sends lists as JSON, the releases with their steps, loaded through Step\\.Id\\.Release")>]
+    member _.CompositeTie() =
+        let repo = Repo(Plasm.Specs.KeyTies.Ties.model (), JsonLists(w.Db.Provider))
+
+        let plan =
+            repo.Explain(
+                plasm {
+                    for r in tableOf<Plasm.Specs.KeyTies.Release> do
+                    let! steps = plasm { for s in tableOf<Plasm.Specs.KeyTies.Step> do where (s.Id.Release = r.Id) }
+                    return {| Release = r; Steps = steps |}
+                }
+            )
+            |> ok
+
+        w.Set("sql", (plan.Loads |> List.head).Sql)
+
+    [<StepDefinition("the steps' load matches both parts against the dialect's lists, one parameter a part")>]
+    member _.CompositeTieSql() =
+        let sql = w.Get<string> "sql"
+        check (sql.Contains "IN (SELECT l0.value, l1.value FROM json_each(@p0) AS l0 JOIN json_each(@p1) AS l1 ON l1.key = l0.key)" && not (sql.Contains "unnest") && not (sql.Contains "@p2")) sql
+
     [<StepDefinition("I explain, with the test dialect, a prepared query of the Customers whose id is in a list argument")>]
     member _.PreparedList() =
         let byIds = Query.prepare (fun (ids: Arg<CustomerId list>) -> plasm { for c in tableOf<Customer> do where (List.contains c.Id ids.Value) })

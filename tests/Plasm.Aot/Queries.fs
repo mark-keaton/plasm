@@ -262,6 +262,33 @@ let ticketsWithOwners =
             return {| Title = t.Title; Owner = owner |}
     }
 
+/// Each shipment with the statuses read through its whole key, a key of two
+/// parts (key-ties.feature): the load's tie matches as rows of one list a
+/// part, and each selected row carries both parts back.
+let shipmentStatuses =
+    plasm {
+        for x in tableOf<Shipment> do
+            orderBy x.Id.Carrier
+            thenBy x.Id.Number
+
+            let! statuses = plasm { for y in tableOf<Shipment> do where (y.Id = x.Id); select y.Status }
+
+            return {| Carrier = x.Id.Carrier; Statuses = statuses |}
+    }
+
+/// The same tie written as two equalities, one a part each: matched by the
+/// values of both, together.
+let shipmentsOfSameKey =
+    plasm {
+        for x in tableOf<Shipment> do
+            orderBy x.Id.Carrier
+            thenBy x.Id.Number
+
+            let! same = plasm { for y in tableOf<Shipment> do where (y.Id.Carrier = x.Id.Carrier && y.Id.Number = x.Id.Number) }
+
+            return {| Shipment = x; Same = same |}
+    }
+
 let priceRanges =
     plasm {
         for t in tableOf<Ticket> do

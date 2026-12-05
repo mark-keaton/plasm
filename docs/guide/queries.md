@@ -113,14 +113,21 @@ Loads go together: a second load is bound beside the first with `and!`, and
 `return` builds the row from them all. A second `let!` does not build; the
 compiler says "Loads go together: write the second as `and!`, not `let!`".
 
-Written by hand, the tie is one equality between an inner and an outer
-column, as in `where (p.OrderId = o.Id)`, read as a condition reads a column:
-a field, a part of the key, or a field of a value the row stores. So a join
-table keyed by the two ids it joins is loaded by either
+Written by hand, the tie is one or more equalities between an inner and an
+outer column, as in `where (p.OrderId = o.Id)`, read as a condition reads a
+column: a field, a part of the key, or a field of a value the row stores. So a
+join table keyed by the two ids it joins is loaded by either
 (`where (f.Id.Article = a.Id)` binds each article's favourites), and the
 people whose home is in a city by `where (p.Home.City = c.Id)`, as the same
-equality in `exists` reads them. A key of several columns is not one column:
-a tie by it is refused, naming it; tie by one part of it.
+equality in `exists` reads them. A key of several parts ties as its parts do:
+`where (s.Id.Release = r.Id)` binds each release's steps, and an optional one
+`where (n.Follows = Some r.Id)`. Several equalities tie together, as in
+`where (i.Id.Tenant = a.Id.Tenant && i.AccountCode = a.Id.Code)`; the outer
+values then go as one list a column, whatever their number, and an outer
+record with any of them absent finds nothing. `referring` and `referredBy`
+find a part of the key that refers to the record, as they find a field. A
+value of several columns that is not a key ties nothing: a tie by it is
+refused, naming it; tie by one of its fields.
 
 ## Projections
 

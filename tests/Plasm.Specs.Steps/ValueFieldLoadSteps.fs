@@ -74,17 +74,14 @@ type ValueFieldLoadSteps(w: World) =
     [<StepDefinition("^the city names are \"(\\w+)\" and \"(\\w+)\"$")>]
     member _.Names(a: string, b: string) = equal [ a; b ] (w.Get<string list> "lived") "the names"
 
-    [<StepDefinition("^I explain the releases with their steps, loaded through Step\\.Id\\.Release$")>]
-    member _.Composite() =
-        let model = Plasm.Specs.CompositeReferences.Schemas.model
-        let r = Repo(model, w.Db.Provider)
-
+    [<StepDefinition("^I explain the people with their neighbours, loaded through Person\\.Home$")>]
+    member _.Neighbours() =
         let plan =
-            r.Explain(
+            Repo(ValueReferences.model, w.Db.Provider).Explain(
                 plasm {
-                    for x in tableOf<Plasm.Specs.CompositeReferences.Release> do
-                    let! steps = plasm { for s in tableOf<Plasm.Specs.CompositeReferences.Step> do where (s.Id.Release = x.Id) }
-                    return {| Release = x; Steps = steps |}
+                    for p in tableOf<Person> do
+                    let! neighbours = plasm { for q in tableOf<Person> do where (q.Home = p.Home) }
+                    return {| Person = p; Neighbours = neighbours |}
                 }
             )
 

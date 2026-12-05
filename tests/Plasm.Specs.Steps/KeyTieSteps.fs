@@ -25,8 +25,21 @@ type StepKey = { Release: ReleaseKey; Position: int }
 [<Table "kt_steps">]
 type Step = { Id: StepKey; Title: string }
 
+type AccountKey = { Tenant: int; Code: string }
+
+[<Table "kt_accounts">]
+type Account = { Id: AccountKey; Name: string }
+
+type InvoiceKey = { Tenant: int; Serial: int }
+
+/// Refers to its account by two columns, one of them a part of its own key:
+/// tied by two equalities, never by the model.
+[<Table "kt_invoices">]
+type Invoice = { Id: InvoiceKey; AccountCode: string; Amount: int }
+
 module Ties =
-    let private built = lazy (Model.buildOrFail [] [ typeof<Release>; typeof<Step> ])
+    let private built =
+        lazy (Model.buildOrFail [] [ typeof<Release>; typeof<Step>; typeof<Account>; typeof<Invoice> ])
     let model () = built.Force()
 
     /// The projects by name: one Guid each, the same for the whole run.
@@ -59,11 +72,15 @@ type KeyTieSteps(w: World) =
             ok r |> ignore
         }
 
+    /// Each name with what was loaded for it, in the feature's words.
+    let listed (rows: (string * string list) list) =
+        rows |> List.map (fun (n, xs) -> n + ": " + (if xs.IsEmpty then "none" else String.concat ", " xs))
+
     [<StepDefinition("the releases' tables, made by Ddl")>]
     member _.Tables() =
         task {
             let ddl = Repo(Ties.model (), w.Db.Provider).Ddl()
-            do! w.Db.MakeTables("drop table if exists kt_steps, kt_releases;\n" + ddl, Ties.model ())
+            do! w.Db.MakeTables("drop table if exists kt_invoices, kt_accounts, kt_steps, kt_releases;\n" + ddl, Ties.model ())
             w.Set("tiesRepo", w.Db.RepoWith(model = Ties.model ()))
         }
         |> unit
@@ -159,3 +176,210 @@ type KeyTieSteps(w: World) =
         match w.Get<Result<QueryPlan, TranslationError>> "tiePlan" with
         | Ok p -> failwith $"it was explained: {p.Sql}"
         | Error e -> check ((string e).Contains text) (string e)
+
+    // -- A load's tie ----------------------------------------------------------
+
+    [<StepDefinition("^I read the releases with their steps, loaded through Step\\.Id\\.Release$")>]
+    member _.Loaded() =
+        task {
+            w.MarkCommands()
+
+            let! r =
+                repo().All(
+                    plasm {
+                        for r in tableOf<Release> do
+                        orderBy r.Name
+                        let! steps = plasm { for s in tableOf<Step> do where (s.Id.Release = r.Id); orderBy s.Id.Position }
+                        return {| Release = r; Steps = steps |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Release.Name, x.Steps |> List.map (fun s -> s.Title)) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^I read the releases with their last step, loaded through Step\\.Id\\.Release$")>]
+    member _.Last() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for r in tableOf<Release> do
+                        orderBy r.Name
+                        let! steps = plasm { for s in tableOf<Step> do where (s.Id.Release = r.Id); orderByDescending s.Id.Position; take 1 }
+                        return {| Release = r; Steps = steps |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Release.Name, x.Steps |> List.map (fun s -> s.Title)) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^I read the releases with the titles of their steps, selected through Step\\.Id\\.Release$")>]
+    member _.Titles() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for r in tableOf<Release> do
+                        orderBy r.Name
+                        let! titles = plasm { for s in tableOf<Step> do where (s.Id.Release = r.Id); orderBy s.Id.Position; select s.Title }
+                        return {| Release = r; Titles = titles |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Release.Name, x.Titles) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^the releases' steps are (.*)$")>]
+    member _.StepsAre(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "each release's steps"
+
+    [<StepDefinition("^the steps were read in one command, sending one list for each part of the release's key$")>]
+    member _.OneCommand() =
+        let steps = w.CommandsSinceMark |> List.filter (fun c -> c.Sql.Contains "\"kt_steps\"")
+        equal 1 steps.Length $"commands reading steps: %A{steps}"
+        equal 2 steps.Head.Parameters.Length $"the steps' parameters: {steps.Head.Sql}"
+
+    [<StepDefinition("^I read the releases with the releases following them, loaded through Release\\.Follows = Some Release\\.Id$")>]
+    member _.Followers() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for r in tableOf<Release> do
+                        orderBy r.Name
+                        let! next = plasm { for n in tableOf<Release> do where (n.Follows = Some r.Id); orderBy n.Name; select n.Name }
+                        return {| Release = r; Next = next |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Release.Name, x.Next) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^the releases' followers are (.*)$")>]
+    member _.FollowersAre(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "each release's followers"
+
+    [<StepDefinition("^I read the releases with the release each follows, by referredBy$")>]
+    member _.Followed() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for r in tableOf<Release> do
+                        orderBy r.Name
+                        let! previous = referredBy<Release> r
+                        return {| Release = r; Previous = previous |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Release.Name, x.Previous |> Option.map (fun (p: Release) -> p.Name) |> Option.toList) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^the releases followed are (.*)$")>]
+    member _.FollowedAre(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "the release each follows"
+
+    [<StepDefinition("^I read the steps with their release, by referredBy$")>]
+    member _.StepReleases() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for s in tableOf<Step> do
+                        orderBy s.Id.Position
+                        let! release = referredBy<Release> s
+                        return {| Step = s; Release = release |}
+                    }
+                )
+
+            let rows =
+                ok r
+                |> List.map (fun x -> (match x.Release with Some r -> r.Name | None -> "none"), x.Step.Id.Position, x.Step.Title)
+                |> List.sort
+                |> List.map (fun (n, _, t) -> $"{t}: {n}")
+
+            w.Set("tieLoaded", rows)
+        }
+        |> unit
+
+    [<StepDefinition("^the steps' releases are (.*)$")>]
+    member _.StepReleasesAre(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "each step's release"
+
+    [<StepDefinition("^the accounts (\\d+) \"(\\w+)\", (\\d+) \"(\\w+)\" and (\\d+) \"(\\w+)\"$")>]
+    member _.Accounts(t1: int, c1: string, t2: int, c2: string, t3: int, c3: string) =
+        task {
+            for t, c in [ t1, c1; t2, c2; t3, c3 ] do
+                do! insert { Account.Id = { Tenant = t; Code = c }; Name = $"{t} {c}" }
+        }
+        |> unit
+
+    [<StepDefinition("^the invoices (.*)$")>]
+    member _.Invoices(text: string) =
+        task {
+            for m in Regex.Matches(text, "(\\d+)/(\\d+) of \"(\\w+)\"") do
+                do! insert { Invoice.Id = { Tenant = int m.Groups.[1].Value; Serial = int m.Groups.[2].Value }; AccountCode = m.Groups.[3].Value; Amount = 10 }
+        }
+        |> unit
+
+    [<StepDefinition("^I read the accounts with their invoices, tied by Invoice\\.Id\\.Tenant = Account\\.Id\\.Tenant and Invoice\\.AccountCode = Account\\.Id\\.Code$")>]
+    member _.AccountInvoices() =
+        task {
+            let! r =
+                repo().All(
+                    plasm {
+                        for a in tableOf<Account> do
+                        orderBy a.Name
+                        let! invoices =
+                            plasm {
+                                for i in tableOf<Invoice> do
+                                where (i.Id.Tenant = a.Id.Tenant && i.AccountCode = a.Id.Code)
+                                orderBy i.Id.Serial
+                                select i.Id.Serial
+                            }
+                        return {| Account = a; Invoices = invoices |}
+                    }
+                )
+
+            w.Set("tieLoaded", ok r |> List.map (fun x -> x.Account.Name, x.Invoices |> List.map string) |> listed)
+        }
+        |> unit
+
+    [<StepDefinition("^the accounts' invoices are (.*)$")>]
+    member _.AccountInvoicesAre(expected: string) = equal (quoted expected) (w.Get<string list> "tieLoaded") "each account's invoices"
+
+    [<StepDefinition("^I explain the releases with their steps, loaded through Step\\.Id\\.Release$")>]
+    member _.ExplainLoad() =
+        let plan =
+            repo().Explain(
+                plasm {
+                    for r in tableOf<Release> do
+                    let! steps = plasm { for s in tableOf<Step> do where (s.Id.Release = r.Id) }
+                    return {| Release = r; Steps = steps |}
+                }
+            )
+
+        w.Set("tiePlan", plan)
+
+    [<StepDefinition("^the load reads kt_steps where its project and number are among the rows of two lists$")>]
+    member _.ExplainedLoad() =
+        match w.Get<Result<QueryPlan, TranslationError>> "tiePlan" with
+        | Error e -> failwith (string e)
+        | Ok p ->
+            let sql = (p.Loads |> List.head).Sql
+            let where = sql.Substring(sql.IndexOf "WHERE")
+            check (sql.Contains "FROM \"kt_steps\"" && where.Contains "\"project\"" && where.Contains "\"number\"" && where.Contains "@p1" && not (where.Contains "@p2")) sql
+
+    [<StepDefinition("^I explain the releases with the releases of the same window, loaded through Release\\.Window$")>]
+    member _.SameWindowLoad() =
+        let plan =
+            repo().Explain(
+                plasm {
+                    for r in tableOf<Release> do
+                    let! same = plasm { for p in tableOf<Release> do where (p.Window = r.Window) }
+                    return {| Release = r; Same = same |}
+                }
+            )
+
+        w.Set("tiePlan", plan)

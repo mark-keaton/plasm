@@ -31,6 +31,10 @@ Feature: Database-specific SQL comes from the provider
       When I explain, with a dialect that sends lists as JSON, a query of the tickets, which own their notes under a key of two parts
       Then the notes' load matches both parts against the dialect's lists, one parameter a part
 
+    Scenario: A let! load tied by a key of several parts matches the keys as the dialect sends lists
+      When I explain, with a dialect that sends lists as JSON, the releases with their steps, loaded through Step.Id.Release
+      Then the steps' load matches both parts against the dialect's lists, one parameter a part
+
     Scenario: Links are written as the dialect sends lists, with or without array parameters
       Given an Article "Intro" and the Tags "fsharp" and "sql"
       When the Article's Tags are made "fsharp" and "sql" through a provider like the database's without array parameters

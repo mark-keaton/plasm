@@ -3,6 +3,7 @@ features/core.feature	A snapshot read sends no SET, so a pooler need not pin its
 features/providers.feature	Relationship loads without array parameters send one parameter per key	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
 features/providers.feature	A prepared query's list argument is one parameter, as the dialect sends a list	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
 features/providers.feature	A load under a key of several parts matches the keys as the dialect sends lists	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
+features/providers.feature	A let! load tied by a key of several parts matches the keys as the dialect sends lists	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
 features/providers.feature	Links are written as the dialect sends lists, with or without array parameters	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
 features/providers.feature	Null-safe comparisons are rendered by the dialect	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-
 features/providers.feature	String functions are named by the dialect	a test dialect wrapping PostgreSQL's provider: what the core asks of any dialect	-

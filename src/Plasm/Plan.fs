@@ -5,7 +5,9 @@ open System
 /// How a relationship load is executed.
 [<RequireQualifiedAccess>]
 type LoadStrategy =
-    /// One command per batch of distinct parent keys (`key = ANY(@keys)`);
+    /// One command per batch of distinct parent keys (`key = ANY(@keys)`, or
+    /// for a key of several parts, or a tie of several columns, the rows of
+    /// one list a column);
     /// the command count depends on the number of keys divided by the batch
     /// size, never on the number of parents.
     | BatchedByKeys of maxKeysPerCommand: int
@@ -16,7 +18,8 @@ type LoadStep =
       Relationship: string
       Target: string
       Strategy: LoadStrategy
-      /// SQL for one batch; the key list is a single parameter.
+      /// SQL for one batch; the key list is a single parameter, or one a
+      /// column for several columns.
       Sql: string
       Children: LoadStep list }
 
@@ -69,17 +72,7 @@ module internal Planner =
     /// read back in rows by unnest, so the command's text does not grow with
     /// the keys (composite-references.feature).
     let compositeKeys (alias: string) (keyField: FieldMap) (matched: (string * ColumnPart) list) (keys: Array) : Sql.Expr =
-        let values = [ for k in keys -> keyField.ToColumns k ]
-        let parts = matched |> List.map snd
-
-        let lists =
-            parts
-            |> List.mapi (fun i p ->
-                match Model.arrayOf p.ProviderType with
-                | Some(_, make) -> make [ for v in values -> v.[i] ] :?> Array
-                | None -> raiseT (TranslationError.InvalidQuery $"a key part of {p.ProviderType.Name} cannot be sent as an array"))
-
-        Sql.RowsInLists(matched |> List.map (fun (name, _) -> Sql.Column(alias, name)), lists, parts |> List.map Sql.partStoreType)
+        Translate.rowsIn [ for name, part in matched -> Sql.Column(alias, name), part ] [ for k in keys -> keyField.ToColumns k ]
 
     /// The loads of what `parent` owns or links (owned-collections.feature):
     /// every owned or linked field, at every level, in its declared order (else
@@ -293,7 +286,7 @@ module internal Planner =
         let outer = describe dialect p.Outer
 
         let rec step (l: IncludingLevel) : LoadStep =
-            let sample = l.Parts.Build(Array.CreateInstance(l.Parts.MatchField.ProviderType, 1))
+            let sample = l.Parts.Build l.Parts.Sample
 
             { Path = l.Parts.Name
               Relationship = if l.Parts.One then "binds one" else "binds"

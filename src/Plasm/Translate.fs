@@ -313,11 +313,19 @@ let expandTie (model: Model) (mi: Reflection.MethodInfo) (inner: Expr) (outer: E
     // The tie is a field the model counts as a reference to the keyed record:
     // never the key, never one marked [<NotReference>], never a built-in type
     // (an int64 says nothing about whose key it holds).
-    let candidates = holder.Fields |> Array.filter (fun f -> f.References = Some keyed.Type)
+    // A part of the holder's key that refers to the keyed record is such a
+    // field too (Step.Id.Release, key-ties.feature), named by its path.
+    let parts =
+        match holder.Key.Value with
+        | Some v -> v.Fields |> List.filter (fun f -> f.References = Some keyed.Type) |> List.map (fun f -> $"{holder.Key.Name}.{f.Name}", f)
+        | None -> []
+
+    let candidates =
+        Array.append (holder.Fields |> Array.filter (fun f -> f.References = Some keyed.Type) |> Array.map (fun f -> f.Name, f)) (Array.ofList parts)
     let article (n: string) = if "AEIOU".Contains n.[0] then "an" else "a"
     let byHand = $"write the tie by hand in a where, comparing the field of {holder.Name} with {keyed.Name}.{keyed.Key.Name}"
 
-    let field =
+    let path, field =
         match candidates with
         | [| f |] -> f
         | [||] ->
@@ -329,12 +337,14 @@ let expandTie (model: Model) (mi: Reflection.MethodInfo) (inner: Expr) (outer: E
 
             invalid $"{op}<{target.Name}> needs one field of {holder.Name} referring to {keyed.Name}: {holder.Name} has no field referring to {article keyed.Name} {keyed.Name}{why}; {byHand}"
         | many ->
-            let names = many |> Array.map (fun f -> f.Name) |> String.concat " and "
+            let names = many |> Array.map fst |> String.concat " and "
             invalid $"{op}<{target.Name}> needs one field of {holder.Name} referring to {keyed.Name}: {holder.Name} has {many.Length} fields holding {article keyType.Name} {keyType.Name}, {names}; Plasm does not pick one, so {byHand}"
 
     let key, held = (if referring then outer else inner), (if referring then inner else outer)
     let keyExpr = Reflection.Quoted.propertyGet key (keyed.Type.GetProperty keyed.Key.Name)
-    let heldExpr = Reflection.Quoted.propertyGet held (holder.Type.GetProperty field.Name)
+    let heldExpr =
+        path.Split '.'
+        |> Array.fold (fun (e: Expr) name -> Reflection.Quoted.propertyGet e (e.Type.GetProperty name)) held
 
     let keyExpr =
         if field.IsOption then
@@ -2328,7 +2338,7 @@ let private pageRanked (numbered: Sql.Select) (columns: (Sql.Expr * string) list
 let private pagedEach (sel: Sql.Select) (columns: (Sql.Expr * string) list) (key: Sql.Expr) (skip: int) (take: int) =
     let numbered =
         { sel with
-            Columns = sel.Columns @ [ Sql.RowNumber(key, sel.OrderBy), "__rn" ]
+            Columns = sel.Columns @ [ Sql.RowNumber([ key ], sel.OrderBy), "__rn" ]
             OrderBy = []
             Limit = None
             Offset = None }
@@ -3215,23 +3225,77 @@ let returnShape (def: QueryDef) : ReturnShape option =
               Fields = List.map snd fields
               Make = make }
 
+/// The values a load's tie of several equalities matches by
+/// (key-ties.feature): one per equality, compared value by value, so that
+/// the outer records' keys and the inner rows' group together whatever their
+/// types. Written out by hand, not by F#'s structural equality over an array.
+[<Sealed; AllowNullLiteral>]
+type TieKey(values: obj[]) =
+    member _.Values = values
+
+    override _.Equals(other: obj) =
+        match other with
+        | :? TieKey as k -> k.Values.Length = values.Length && Array.forall2 (fun (a: obj) (b: obj) -> Object.Equals(a, b)) values k.Values
+        | _ -> false
+
+    override _.GetHashCode() =
+        let mutable h = 17
+
+        for v in values do
+            h <- h * 31 + (if isNull v then 0 else v.GetHashCode())
+
+        h
+
+    override _.ToString() = values |> Array.map string |> String.concat ", "
+
+/// One equality of a load's tie (loads.feature, key-ties.feature): an inner
+/// column (or a key of several parts) equal to an outer one, each with the
+/// path that names it and how a row of its record gives its value.
+type TiePair =
+    { Outer: FieldMap
+      OuterPath: string
+      OuterValue: obj[] -> obj
+      Match: FieldMap
+      MatchPath: string
+      MatchValue: obj[] -> obj }
+
+/// A value of a field with no option around it (a key's value) as one
+/// provider value per column of the field's Parts.
+let internal columnsOf (f: FieldMap) (x: obj) : obj list =
+    match f.Value with
+    | Some v -> List.zip v.Fields (List.ofArray (v.Read x)) |> List.collect (fun (sf, sv) -> sf.ToColumns sv)
+    | None -> [ f.ScalarToDb x ]
+
+/// Rows of several columns among the rows of `values`, one provider value a
+/// column each (composite-references.feature, key-ties.feature): one list a
+/// column, read back in rows as the dialect reads lists, so the command's
+/// text does not grow with the rows.
+let internal rowsIn (columns: (Sql.Expr * ColumnPart) list) (values: obj list list) : Sql.Expr =
+    let rows = values |> List.map Array.ofList |> Array.ofList
+    let parts = columns |> List.map snd
+
+    let lists =
+        parts
+        |> List.mapi (fun i p ->
+            match Model.arrayOf p.ProviderType with
+            | Some(_, make) -> make [ for v in rows -> v.[i] ] :?> Array
+            | None -> raise (TranslationFailure(TranslationError.InvalidQuery $"a key part of {p.ProviderType.Name} cannot be sent as an array")))
+
+    Sql.RowsInLists(columns |> List.map fst, lists, parts |> List.map Sql.partStoreType)
+
 /// One load bound by `let!` or `and!` (loads.feature): the outer query
 /// without it, and the inner query as one more load, read in
-/// batches of the outer column's values.
+/// batches of the outer records' values.
 type IncludingParts =
     { Outer: QueryDef
-      OuterField: FieldMap
-      /// The outer row's value the load is matched by: its field's, or a part
-      /// of its key's (key-part-loads.feature).
-      OuterValue: obj[] -> obj
+      /// The equalities the load is tied by, in the order written: one, or
+      /// several, all of which hold (key-ties.feature).
+      Tie: TiePair list
       Target: SchemaInfo
-      MatchField: FieldMap
-      /// An inner record's value its row is matched by, as OuterValue.
-      MatchValue: obj[] -> obj
-      /// The inner query for one batch of outer values.
+      /// The inner query for one batch of the outer records' keys (Batch).
       Build: Array -> Sql.Select
       /// An inner query ending in `select` or `selectDistinct`: what it reads,
-      /// as (value, the matching column's value); None for whole records.
+      /// as (value, the tie's inner values); None for whole records.
       Projected: Shape option
       /// The type of the list's items: the inner record, what it selects, or
       /// or the row its own `return` builds when it binds loads of its own.
@@ -3250,6 +3314,73 @@ type IncludingParts =
     member p.HeldType =
         if p.One then typedefof<option<_>>.MakeGenericType p.ElementType
         else typedefof<list<_>>.MakeGenericType p.ElementType
+
+    /// A tie of one equality of one column each: matched as it always was,
+    /// the outer values sent as one array (loads.feature).
+    member p.OneColumn =
+        match p.Tie with
+        | [ t ] -> not t.Match.Composite
+        | _ -> false
+
+    /// The key of values (each field's, with any option taken off) the tie
+    /// matches by: the value itself for one equality, else a TieKey; None
+    /// when any is absent, which matches nothing.
+    static member KeyOf (fields: FieldMap list) (values: obj list) : obj option =
+        let parts = List.map2 (fun (f: FieldMap) v -> f.ReadOption v) fields values
+
+        if parts |> List.exists Option.isNone then None
+        else
+            match parts with
+            | [ Some v ] -> Some v
+            | _ -> Some(box (TieKey [| for x in parts -> x.Value |]))
+
+    /// The key an outer record's row is matched by.
+    member p.OuterKey(row: obj[]) =
+        IncludingParts.KeyOf [ for t in p.Tie -> t.Outer ] [ for t in p.Tie -> t.OuterValue row ]
+
+    /// The key an inner record's row is matched by.
+    member p.MatchKey(row: obj[]) =
+        IncludingParts.KeyOf [ for t in p.Tie -> t.Match ] [ for t in p.Tie -> t.MatchValue row ]
+
+    /// The key of a selected row, from the tie's inner values it reads.
+    member p.MatchKeyOf(values: obj[]) =
+        IncludingParts.KeyOf [ for t in p.Tie -> t.Match ] (List.ofArray values)
+
+    /// One batch of keys as Build takes them: the provider values as one
+    /// array for one column, else the keys themselves.
+    member p.Batch(keys: obj seq) : Array =
+        let ks = Seq.toArray keys
+
+        if p.OneColumn then
+            let f = p.Tie.Head.Match
+            let arr = Array.CreateInstance(f.ProviderType, ks.Length)
+            ks |> Array.iteri (fun i k -> arr.SetValue(f.ScalarToDb k, i))
+            arr
+        else
+            ks :> Array
+
+    /// A batch Explain builds the load's command for (one value; for several
+    /// columns none, whose command is the same text).
+    member p.Sample: Array =
+        if p.OneColumn then Array.CreateInstance(p.Tie.Head.Match.ProviderType, 1)
+        else Array.Empty<obj>()
+
+    /// The outer fields the tie reads, for a message: Customer, or
+    /// Id.Tenant and Customer.
+    member p.OuterNames = p.Tie |> List.map (fun t -> t.OuterPath) |> String.concat " and "
+
+    /// The inner fields the tie reads, for a message.
+    member p.MatchNames = p.Tie |> List.map (fun t -> t.MatchPath) |> String.concat " and "
+
+    /// A key as a message shows it: the value of one column, or every
+    /// column's in parentheses, (core, 1).
+    member p.Show(key: obj) =
+        if p.OneColumn then
+            string key
+        else
+            let values = match p.Tie with [ _ ] -> [ key ] | _ -> List.ofArray (key :?> TieKey).Values
+            let columns = List.map2 (fun (t: TiePair) v -> columnsOf t.Match v) p.Tie values |> List.concat
+            "(" + (columns |> List.map string |> String.concat ", ") + ")"
 
 let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including: IncludingDef) : Result<IncludingParts, TranslationError> =
     let lambda = including.Inner
@@ -3312,18 +3443,20 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
 
             match e with
             | RowPath ctx (b, f, read) ->
-                // A key of several columns is several columns: no one tie.
-                if f.Composite then
+                // A key of several parts ties as its parts do
+                // (key-ties.feature); any other value of several columns
+                // ties nothing.
+                if f.Composite && not (holdsKey model f) then
                     let columns = f.Parts |> List.map (fun p -> p.Name) |> String.concat ", "
-                    fail e $"{b.Schema.Name}.{pathOf e} is a key of several columns ({columns}), which a load is not tied by: tie it by one part of it"
+                    fail e $"{b.Schema.Name}.{pathOf e} is a value stored in several columns ({columns}), which a load is not tied by: tie it by one of its fields"
 
-                Some(b, f, read)
+                Some(b, f, read, pathOf e)
             | _ -> None
 
         let refersOtherwise (c: Expr) =
-            fail c $"the query of {op} refers to the outer record only by one equality between an inner and an outer column, as in where (p.OrderId = o.Id)"
+            fail c $"the query of {op} refers to the outer record only by equalities between an inner and an outer column, as in where (p.OrderId = o.Id)"
 
-        let mutable correlation = None
+        let tie = ResizeArray<TiePair>()
 
         let wheres =
             inner.Wheres
@@ -3338,30 +3471,42 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                             if not (mentionsOuter c) then
                                 true
                             else
-                                let pair =
+                                let pair (bi: Binding, fi, ri, pi) (bo: Binding, fo, ro, po) =
+                                    if bi.Alias = "inner" && bo.Alias = "outer" then
+                                        Some
+                                            { Outer = fo
+                                              OuterPath = po
+                                              OuterValue = ro
+                                              Match = fi
+                                              MatchPath = pi
+                                              MatchValue = ri }
+                                    else
+                                        None
+
+                                let found =
                                     match c with
                                     | OperatorCall "op_Equality" [ a; b ] ->
                                         match side ctx a, side ctx b with
-                                        | Some(bi, fi, ri), Some(bo, fo, ro) when bi.Alias = "inner" && bo.Alias = "outer" -> Some((fi, ri), (fo, ro))
-                                        | Some(bo, fo, ro), Some(bi, fi, ri) when bi.Alias = "inner" && bo.Alias = "outer" -> Some((fi, ri), (fo, ro))
+                                        | Some x, Some y -> pair x y |> Option.orElse (pair y x)
                                         | _ -> None
                                     | _ -> None
 
-                                match pair, correlation with
-                                | Some ab, None ->
-                                    correlation <- Some ab
+                                match found with
+                                | Some t ->
+                                    tie.Add t
                                     false
-                                | _ -> refersOtherwise c)
+                                | None -> refersOtherwise c)
 
                     match kept with
                     | [] -> None
                     | c :: cs -> Some(Expr.Lambda(p, cs |> List.fold (fun acc x -> Expr.IfThenElse(acc, x, Expr.Value false)) c))
                 | other -> fail other "expected a lambda")
 
-        let (matchField, matchValue), (outerField, outerValue) =
-            match correlation with
-            | Some c -> c
-            | None -> fail lambda $"the query of {op} refers to the outer record by one equality between an inner and an outer column, as in where (p.OrderId = o.Id)"
+        if tie.Count = 0 then
+            fail lambda $"the query of {op} refers to the outer record by equalities between an inner and an outer column, as in where (p.OrderId = o.Id)"
+
+        let tie = List.ofSeq tie
+        let oneColumn = match tie with [ t ] -> not t.Match.Composite | _ -> false
 
         let innerDef = { inner with Wheres = wheres }
 
@@ -3381,7 +3526,26 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
             stableOrder alias target io
             |> withoutNeedlessNulls [ { Alias = alias; Schema = target; Optional = false } ] iw
         let limit, offset = limitExprs innerDef
-        let matchColumn = Sql.Column(alias, matchField.Column)
+        // The inner columns the tie matches, each with its part: one column,
+        // or every column of a key of several parts, of every equality.
+        let tieColumns =
+            [ for t in tie do
+                  for part in t.Match.Parts -> Sql.Column(alias, part.Name), part ]
+
+        // The inner rows whose tie columns hold one of the keys: as one
+        // array for one column (loads.feature), else as rows of one list a
+        // column (key-ties.feature).
+        let matching (keys: Array) =
+            if oneColumn then
+                let f = tie.Head.Match
+                Sql.AnyOf(Sql.Column(alias, f.Column), keys, Sql.storeType f)
+            else
+                let values (key: obj) = match tie with [ _ ] -> [ key ] | _ -> List.ofArray (key :?> TieKey).Values
+
+                rowsIn tieColumns [ for k in keys -> List.map2 (fun (t: TiePair) v -> columnsOf t.Match v) tie (values k) |> List.concat ]
+
+        // Each outer record's rows are numbered apart: by every tie column.
+        let partition = tieColumns |> List.map fst
 
         let nested =
             inner.Includings
@@ -3394,8 +3558,9 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
             match selected with
             | None -> None
             | Some select ->
-                // The projection without the tie, then the matching column
-                // appended (last) so each row can be paired with its record.
+                // The projection without the tie, then the tie's columns
+                // appended (last) so each row can be paired with its record:
+                // __key, then __key1 and on for a tie of several columns.
                 let plainDef = { innerDef with Distinct = false; Limit = None; Offset = None; LimitArg = None; OffsetArg = None }
 
                 let sel, shape =
@@ -3403,15 +3568,31 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                     | Ok r -> r
                     | Error e -> raise (TranslationFailure e)
 
-                let key = Sql.readColumn matchField matchColumn, "__key"
-                let keyIndex = sel.Columns.Length
-                let withKey = { sel with Columns = sel.Columns @ [ key ] }
+                let first = sel.Columns.Length
+                let name i = if i = 0 then "__key" else $"__key{i}"
+
+                // Each equality's first appended column: its parts follow it.
+                let starts = tie |> List.scan (fun n (t: TiePair) -> n + t.Match.Parts.Length) 0
+
+                let keyColumns, keyShapes =
+                    List.zip tie (List.take tie.Length starts)
+                    |> List.map (fun (t, start) ->
+                        let label = $"{target.Name}.{t.MatchPath}"
+
+                        if t.Match.Composite then
+                            let columns =
+                                t.Match.Parts
+                                |> List.mapi (fun j part -> (Sql.readPart part (Sql.Column(alias, part.Name)), name (start + j)), (first + start + j, part.ProviderType))
+
+                            List.map fst columns, Parts(List.map snd columns, t.Match.FromColumns, target.Name, t.MatchPath)
+                        else
+                            [ Sql.readColumn t.Match (Sql.Column(alias, t.Match.Column)), name start ], Leaf(first + start, t.Match.ProviderType, t.Match.FromDb, label))
+                    |> List.unzip
+
+                let withKey = { sel with Columns = sel.Columns @ List.concat keyColumns }
 
                 let pair =
-                    Build(
-                        (fun parts -> box (parts.[0], parts.[1])),
-                        [ shape; Leaf(keyIndex, matchField.ProviderType, matchField.FromDb, $"{target.Name}.{matchField.Name}") ]
-                    )
+                    Build((fun parts -> box (parts.[0], box (Array.sub parts 1 (parts.Length - 1)))), shape :: keyShapes)
 
                 // Checked once here, so a refusal comes before any command.
                 if innerDef.Distinct then
@@ -3420,44 +3601,44 @@ let rec includingParts (model: Model) (vol: bool ref) (def: QueryDef) (including
                 Some(withKey, pair)
 
         let buildProjected (keys: Array) (withKey: Sql.Select) =
-            let filtered = { withKey with Where = Sql.AnyOf(matchColumn, keys, Sql.storeType matchField) :: withKey.Where }
+            let filtered = { withKey with Where = matching keys :: withKey.Where }
 
             if innerDef.Distinct then
                 fst (distinct innerDef filtered (Const null))
             elif not innerDef.Paged then
                 filtered
             else
-                let numbered = { filtered with Columns = filtered.Columns @ [ Sql.RowNumber(matchColumn, ranked), "__rn" ]; OrderBy = [] }
+                let numbered = { filtered with Columns = filtered.Columns @ [ Sql.RowNumber(partition, ranked), "__rn" ]; OrderBy = [] }
                 pageRanked numbered [ for _, alias in filtered.Columns -> Sql.Column("ranked", alias), alias ] limit offset
 
         let buildRecords (keys: Array) : Sql.Select =
             let filtered =
                 { Sql.select (Sql.Table(target.Table, alias)) with
-                    Where = Sql.AnyOf(matchColumn, keys, Sql.storeType matchField) :: iw }
+                    Where = matching keys :: iw }
 
             if not innerDef.Paged then
                 { filtered with
                     Columns = entityColumns alias target
                     // By the key, each record has at most one: nothing to order.
-                    OrderBy = if matchField.Name = target.Key.Name then [] else ranked }
+                    OrderBy =
+                        match tie with
+                        | [ t ] when t.MatchPath = target.Key.Name -> []
+                        | _ -> ranked }
             else
                 // Per outer value: number each one's rows in the inner order.
                 let plain =
                     [ for f in target.Fields do
                           for part in f.Parts -> Sql.Column(alias, part.Name), part.Name ]
 
-                let numbered = { filtered with Columns = plain @ [ Sql.RowNumber(matchColumn, ranked), "__rn" ] }
+                let numbered = { filtered with Columns = plain @ [ Sql.RowNumber(partition, ranked), "__rn" ] }
 
                 // Each record's rows keep their order by number; the records'
                 // rows need no order among each other.
                 pageRanked numbered (entityColumns "ranked" target) limit offset
 
         { Outer = { def with Includings = [] }
-          OuterField = outerField
-          OuterValue = outerValue
+          Tie = tie
           Target = target
-          MatchField = matchField
-          MatchValue = matchValue
           Build =
             match projected with
             | Some(withKey, _) -> fun keys -> buildProjected keys withKey

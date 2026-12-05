@@ -343,7 +343,7 @@ module internal Sql =
         /// A select of one value as a value: `(SELECT COUNT(*) ...)`
         /// (query-count.feature).
         | Scalar of Select
-        | RowNumber of partitionBy: Expr * orderBy: OrderItem list
+        | RowNumber of partitionBy: Expr list * orderBy: OrderItem list
         /// An aggregate function: `NAME(arg)`, `NAME(DISTINCT arg)` or `COUNT(*)` (arg None).
         | Aggregate of name: string * distinct: bool * arg: Expr option
         /// A window function: name(args) OVER (PARTITION BY ... ORDER BY ... frame).
@@ -858,9 +858,13 @@ module internal Sql =
                 match d.Cycle with
                 | CycleCheck.Path(_, _, holds) -> holds (w, (fun () -> r.Expr path), key |> List.map (fun k -> fun () -> r.Expr k))
                 | CycleCheck.Clause _ -> invalidOp "a dialect with a cycle clause has no path of its own"
-            | RowNumber(p, order) ->
+            | RowNumber(ps, order) ->
                 w "ROW_NUMBER() OVER (PARTITION BY "
-                r.Expr p
+
+                ps
+                |> List.iteri (fun i p ->
+                    if i > 0 then w ", "
+                    r.Expr p)
 
                 if not order.IsEmpty then
                     w " ORDER BY "
