@@ -194,7 +194,10 @@ query as a failure naming the value. Give a time Kind Utc with
 A field can be unique within others, as a name within its tenant:
 `[<Unique(Within = [| nameof the<Tag>.Tenant |])>]` on `Name` is one
 constraint over (tenant, name), and a duplicate within a tenant is the Name
-field's error.
+field's error. Within may name a part of the record's key of several parts:
+on `{ Id: { Tenant: string; Number: int }; Email: string }`, `Email` unique
+within `Tenant` is unique (tenant, email), and `Bulk.upsert` can take
+`fun m -> (m.Id.Tenant, m.Email)` as its conflict target.
 
 Nothing is loaded lazily and nothing is left unloaded: an empty list always
 means the order has no lines.

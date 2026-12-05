@@ -1087,11 +1087,19 @@ module Model =
                             (Some name)
                             $"""is optional, and unique within {String.concat ", " within}: PostgreSQL counts absent values as distinct, so two rows with no {name} would both be kept; make {name} required"""
 
+                    // A part of a key of several parts, after the record's
+                    // own fields: an email unique within the tenant of
+                    // { Id: { Tenant; Number } }.
+                    let keyPart (w: string) =
+                        keyName
+                        |> Option.bind (fun k -> fields |> Seq.tryFind (fun f -> f.Name = k))
+                        |> Option.bind (fun k -> if k.Composite then k.Value |> Option.bind (fun v -> v.Sub w) else None)
+
                     let columns =
                         [ for w in within do
-                              match fields |> Seq.tryFind (fun f -> f.Name = w) with
+                              match fields |> Seq.tryFind (fun f -> f.Name = w) |> Option.orElse (keyPart w) with
                               | None ->
-                                  err (Some name) $"is unique within {w}, which is not a field of {def.Type.Name}"
+                                  err (Some name) $"is unique within {w}, which is not a field of {def.Type.Name} nor a part of its key"
                               | Some f when f.Composite ->
                                   err
                                       (Some name)

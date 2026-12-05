@@ -15,8 +15,32 @@ type Tag =
       [<Unique(Within = [| "Tenant" |])>]
       Slug: string }
 
+/// Members keyed by their tenant and a number, whose email is unique within
+/// the tenant, a part of the key.
+type MemberKey = { Tenant: string; Number: int }
+
+[<Table "tenant_members">]
+type Member =
+    { Id: MemberKey
+      [<Unique(Within = [| "Tenant" |])>]
+      Email: string
+      Name: string }
+
 module Schemas =
     let model = Model.buildOrFail [] [ typeof<Tag> ]
+
+    /// Built when a scenario asks, so that its refusal fails that scenario only.
+    let members () = Model.build [] [ typeof<Member> ]
+
+    let memberTables =
+        "drop table if exists tenant_members;
+         create table tenant_members (
+           tenant text not null,
+           number integer not null,
+           email text not null,
+           name text not null,
+           primary key (tenant, number),
+           constraint tenant_members_tenant_email_key unique (tenant, email));"
 
     let tables =
         "create table tenant_tags (
@@ -75,6 +99,7 @@ module Refused =
 namespace Plasm.Specs
 
 open System
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Reqnroll
 open Plasm
@@ -182,3 +207,88 @@ type UniqueWithinSteps(w: World) =
         | Error errors ->
             let field = w.Get<string> "withinField"
             check (errors |> List.exists (fun e -> e.Property = Some field && e.Message.Contains saying)) $"the errors are %A{errors}"
+
+    // -- Unique within a part of the key ------------------------------------
+
+    member private _.Members() = w.Get<Repo> "membersRepo"
+
+    member private this.InsertMember(k: string, email: string, name: string) =
+        task {
+            let parts = k.Split '#'
+            let m = { Id = { Tenant = parts.[0]; Number = int parts.[1] }; Email = email; Name = name }
+            let! r = this.Members().Transact(Tx.insert m: Tx<Member, unit>)
+            w.Set("memberWrite", r)
+            return r
+        }
+
+    [<StepDefinition("members whose email is unique within their tenant, a part of their key")>]
+    member _.MemberTables() =
+        task {
+            let model = ok (Schemas.members ())
+            do! w.Db.MakeTables(Schemas.memberTables, model)
+            w.Set("membersModel", model)
+            w.Set("membersRepo", w.Db.RepoWith(model = model))
+        }
+        :> Task
+
+    [<StepDefinition("^the member (\\w+#\\d+) \"(.*)\" named \"(.*)\"$")>]
+    member this.GivenMember(k: string, email: string, name: string) =
+        task {
+            let! r = this.InsertMember(k, email, name)
+            ok r |> ignore
+        }
+        :> Task
+
+    [<StepDefinition("^I insert the member (\\w+#\\d+) \"(.*)\" named \"(.*)\"$")>]
+    member this.InsertMemberStep(k: string, email: string, name: string) = this.InsertMember(k, email, name) :> Task
+
+    [<StepDefinition("the member is stored")>]
+    member _.MemberStored() =
+        ok (w.Get<Result<Member, TransactionError<unit>>> "memberWrite") |> ignore
+
+    [<StepDefinition("^the member insert fails with the (\\w+) field's uniqueness error, naming (\\w+)$")>]
+    member _.MemberDuplicate(field: string, name: string) =
+        match w.Get<Result<Member, TransactionError<unit>>> "memberWrite" with
+        | Error { Failure = TxFailure.InvalidChanges(_, errors) } ->
+            check (errors |> List.exists (fun e -> e.Field = field && e.Kind = FieldErrorKind.UniqueConstraint name)) $"the errors are %A{errors}"
+        | other -> failwithf "expected the field's uniqueness error, got %A" other
+
+    [<StepDefinition("^the members' DDL declares \"(.*)\"$")>]
+    member _.MemberDdl(text: string) =
+        let ddl = Repo(w.Get<Model> "membersModel", w.Db.Provider).Ddl()
+        check (ddl.Contains text) ddl
+
+    [<StepDefinition("^I upsert the members ((?:\\w+#\\d+ \"[^\"]+\" named \"[^\"]+\"(?:, | and )?)+) on their tenant and email$")>]
+    member this.UpsertMembers(text: string) =
+        task {
+            let members =
+                [ for m in Regex.Matches(text, "(\\w+)#(\\d+) \"([^\"]+)\" named \"([^\"]+)\"") ->
+                      { Id = { Tenant = m.Groups.[1].Value; Number = int m.Groups.[2].Value }
+                        Email = m.Groups.[3].Value
+                        Name = m.Groups.[4].Value } ]
+
+            w.MarkCommands()
+
+            let! r =
+                this.Members().Transact(
+                    Tx.execute (Bulk.upsert (members, (fun m -> (m.Id.Tenant, m.Email)), fun current incoming -> { current with Name = incoming.Name })): Tx<_, unit>
+                )
+
+            ok r |> ignore
+        }
+        :> Task
+
+    [<StepDefinition("^one command is sent, conflicting on the members' \"(\\w+)\" and \"(\\w+)\"$")>]
+    member _.MembersConflicting(first: string, second: string) =
+        let sql = w.CommandsSinceMark |> List.map (fun e -> e.Sql) |> List.filter (fun s -> s.Contains "tenant_members")
+        equal 1 sql.Length $"commands: %A{sql}"
+        check (sql.[0].Contains $"ON CONFLICT (\"{first}\", \"{second}\")") sql.[0]
+
+    [<StepDefinition("^the members of \"(\\w+)\" are (.*)$")>]
+    member this.MembersAre(tenant: string, expected: string) =
+        task {
+            let! r = this.Members().All(plasm { for m in tableOf<Member> do where (m.Id.Tenant = tenant); orderBy m.Id.Number })
+            let shown = ok r |> List.map (fun m -> $"{m.Id.Tenant}#{m.Id.Number} \"{m.Email}\" named \"{m.Name}\"") |> String.concat ", "
+            equal expected shown "the members"
+        }
+        :> Task
