@@ -513,6 +513,25 @@ type FsiSteps(w: World) =
         contains "ConnectionFailure" out
         contains "changes were discarded" out
 
+    [<StepDefinition("I scaffold a table whose primary key is its project and number columns")>]
+    member _.ScaffoldCompositeKey() =
+        match w.Db.Kind with
+        | Plasm.TestDomain.Database.PostgreSQL ->
+            w.Db.Exec("create table sc_releases (project text not null, number integer not null, name text not null, shipped_on date, primary key (project, number))").Wait()
+        | Plasm.TestDomain.Database.SQLite ->
+            w.Db.Exec("create table sc_releases (project TEXT not null, number INTEGER not null, name TEXT not null, shipped_on TEXT, primary key (project, number))").Wait()
+
+        scaffold "sc_releases"
+
+    [<StepDefinition("the key is a record of the two columns, the record's Id")>]
+    member _.CompositeKeyRecord() =
+        // INTEGER is int64 on SQLite, as for every column of it.
+        let number = if w.Db.Kind = Plasm.TestDomain.Database.SQLite then "int64" else "int"
+        contains $"type ScReleaseKey =\n    {{ Project: string\n      Number: {number} }}" (code ())
+        contains "type ScRelease =\n    { Id: ScReleaseKey" (code ())
+        lacks "is the key only because" (code ())
+        lacks "Assigned" (code ())
+
     [<StepDefinition("I scaffold a table named \"type\" with columns \"Weird Col\" and \"2fa\"")>]
     member _.ScaffoldOddNames() =
         match w.Db.Kind with

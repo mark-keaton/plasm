@@ -67,5 +67,10 @@ pg.Reset();;
 repo.Scaffold "payments" |> wait;;
 ```
 
+A table whose primary key has several columns is scaffolded with a key
+record, `<Record>Key`, of those columns, as the record's `Id`; a table with
+no primary key, or one the database generates a part of, gets its first
+column as the Id and a note to choose the key.
+
 A query built before you redefined one of its types explains that it must be
 re-evaluated, instead of failing with an unmapped type.

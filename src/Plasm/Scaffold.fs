@@ -102,6 +102,15 @@ module internal Scaffolding =
         let recordName = pascal (singular table)
         let keys = mapped |> List.filter (fun c -> c.PrimaryKey)
 
+        // A primary key of several columns, each mapped and given by the
+        // insert, is a key record named <Record>Key, the record's Id
+        // (composite-keys.feature); a generated part is not supported.
+        let keyRecord =
+            if keys.Length > 1 && keys.Length = (columns |> List.filter (fun c -> c.PrimaryKey)).Length && keys |> List.forall (fun c -> not c.Identity) then
+                Some(recordName + "Key")
+            else
+                None
+
         // The key is the field named Id: the primary key column, or, without a
         // single-column primary key, the first column for the reader to review.
         let keyColumn =
@@ -109,13 +118,23 @@ module internal Scaffolding =
             | [ k ] -> k
             | _ -> List.head mapped
 
+        let field (c: Column) =
+            let t = (fsharpType c).Value
+            let name = pascal c.Name
+            name, source name, (if c.Nullable then t + " option" else t), c
+
         // (property name, how it is written, F# type, column)
         let fields =
-            mapped
-            |> List.map (fun c ->
-                let t = (fsharpType c).Value
-                let name = if c = keyColumn then "Id" else pascal c.Name
-                name, source name, (if c.Nullable then t + " option" else t), c)
+            match keyRecord with
+            | Some keyType ->
+                // The Id stands for the key's columns: its parts carry them.
+                let first = keys.Head
+                ("Id", "Id", source keyType, { first with Name = "id" }) :: (mapped |> List.filter (fun c -> not c.PrimaryKey) |> List.map field)
+            | None ->
+                mapped
+                |> List.map (fun c ->
+                    let name, src, t, c = field c
+                    if c = keyColumn then "Id", source "Id", t, c else name, src, t, c)
 
         let comments =
             unsupported
@@ -134,7 +153,7 @@ module internal Scaffolding =
             | _ -> false
 
         let notes =
-            [ if keys.Length <> 1 then
+            [ if keys.Length <> 1 && keyRecord.IsNone then
                   $"// {keyColumn.Name} is the key only because {table} has no single-column primary key: choose the key, and name its field Id"
               for name, _, _, c in fields do
                   if c.HasDefault && not c.Identity && not c.PrimaryKey then
@@ -145,10 +164,10 @@ module internal Scaffolding =
         let attributes (name: string) (c: Column) =
             [ if Paths.snakeCase name <> c.Name then
                   "Column " + literal c.Name
-              if c = keyColumn && integer c && not c.Identity then
+              if keyRecord.IsNone && c = keyColumn && integer c && not c.Identity then
                   "Assigned" ]
 
-        let record =
+        let lines (fields: (string * string * string * Column) list) =
             fields
             |> List.mapi (fun i (name, src, t, c) ->
                 let attrs =
@@ -159,11 +178,19 @@ module internal Scaffolding =
                 (if i = 0 then "    { " else "      ") + $"{attrs}{src}: {t}")
             |> String.concat "\n"
 
+        let record = lines fields
+
+        let keyType =
+            match keyRecord with
+            | Some name -> [ $"type {source name} ="; lines (keys |> List.map field) + " }"; "" ]
+            | None -> []
+
         let code =
             String.concat
                 "\n"
                 [ yield! comments
                   yield! notes
+                  yield! keyType
                   "[<Table " + literal table + ">]"
                   $"type {source recordName} ="
                   record + " }" ]
