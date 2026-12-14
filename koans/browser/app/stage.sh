@@ -16,7 +16,16 @@ rsync -a --delete "$pub/wwwroot/" "$site/"
 "$here/node_modules/.bin/esbuild" "$here/editor/editor.js" --bundle --format=esm --splitting --minify --log-level=warning --chunk-names=editor-[name]-[hash] --outdir="$site"
 rsync -a --delete --exclude "*.map" --exclude "*.tar.gz" "$here/node_modules/@electric-sql/pglite/dist/" "$site/pglite/"
 mkdir -p "$site/refs"
-cp ~/.dotnet/packs/Microsoft.NETCore.App.Ref/11.0.0/ref/net11.0/*.dll "$site/refs/"
+# The runtime's reference assemblies, from the SDK that published, at the
+# version the publish targets: the page runs that runtime, so the compiler in
+# it references the same one (a newer SDK carries a newer pack).
+prop() { dotnet msbuild "$here/Koans.Browser.Host" -getProperty:"$1"; }
+refs="$(prop NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Ref/$(prop BundledNETCoreAppPackageVersion)/ref/$(prop TargetFramework)"
+if ! compgen -G "$refs/*.dll" > /dev/null; then
+  echo "stage.sh: no reference assemblies in $refs, the pack of the runtime this SDK ($(dotnet --version)) publishes for" >&2
+  exit 1
+fi
+cp "$refs"/*.dll "$site/refs/"
 # The compiler references what the page runs: FSharp.Core, Plasm and the koans' runtime.
 # (Published assemblies carry a content hash: <name>.<hash>.dll.)
 for dll in FSharp.Core Plasm.Annotations Plasm Plasm.Koans.Core; do

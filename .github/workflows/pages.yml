@@ -26,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # koans/browser/app/stage.sh reads the reference assemblies from ~/.dotnet.
+      # koans/browser/app/stage.sh copies the runtime's reference assemblies
+      # from this SDK's packs, installed in ~/.dotnet, at the version it publishes for.
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
