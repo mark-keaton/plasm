@@ -67,7 +67,10 @@ return (docs/csharp.md). The rules for that surface:
   the cookie's `ClaimsPrincipal` (`user.Actor()`), never from the request's
   body.
 - **A database that cannot be reached** surfaces as
-  `UnavailableException`; any other failure is one of the outcomes above.
+  `UnavailableException`, and a mistake in Boards' own code (a query Plasm
+  cannot translate, a transaction misused) throws `UsageException`, which
+  the stale-card job logs as an error before it goes on. Any other failure
+  is one of the outcomes above.
 
 ## One request, end to end: starting a card over REST
 

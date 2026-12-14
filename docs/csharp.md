@@ -72,7 +72,11 @@ writes into `Seam/` (ignored by git):
 - **a view of each record and union** the methods take or return: `CardView`
   for `Card`, `StageView` for `Stage`. A typed id is its `Guid`, a value
   made by `create` (`Title`) its `string`, a list an array, an option a
-  nullable. `Seam.cs` can leave fields out, and name a view or a case;
+  nullable. `Seam.cs` can leave fields out, and name a view or a case.
+  A record keyed by several parts crosses with its key as a view of the key
+  record, `TicketKeyView(string Project, int Number)`, which C# can make; a
+  member can take the key's parts as plain arguments, or the view, and a
+  stale change carries each part in `Stale.Key` (`["core","7"]`);
 - **a C# `Boards` over the F# one**, whose methods take the views and the
   requests and answer with Plasm.CSharp's outcomes of views. A refusal of the
   domain's is `Refused`, its code the case's name;
@@ -119,7 +123,8 @@ need not take it). It holds:
   Plasm's failures are read for it: a stale copy is `Stale`, the database's
   refusal of fields `Invalid` (`Invalid.ofErrors`: camel-cased fields, a
   duplicate "is already taken"), and a database that fails throws
-  `UnavailableException`;
+  `UnavailableException`; a mistake in the data layer's own code (a query
+  Plasm cannot translate, a transaction misused) throws `UsageException`;
 - `Outcome.all`, for a read of many (`repo.All`): an array of the records, in
   the query's order, and an empty array for none. An array has no case to
   switch over, so it is no union. A read the database fails throws
@@ -140,7 +145,9 @@ registers `ChangeResult<CardView>` as `ChangeOutcome`.
   because of which case its row is in.
 - **A database that cannot be reached throws** Plasm.CSharp's
   `UnavailableException`, as ASP.NET Core expects of a failure the request
-  cannot handle.
+  cannot handle. A mistake in the data layer's own code (a query Plasm cannot
+  translate, a transaction misused) throws `UsageException`: a bug to fix,
+  not an answer to the request.
 
 ```csharp
 var said = card.Stage switch
@@ -270,8 +277,13 @@ throws `NotSupportedException` when it writes the list: no `JsonTypeInfo`
 metadata was provided for the array type. The seam's own context,
 `SeamJson`, lists each array a data method returns.
 
-Nothing null crosses to F#. A minimal API binds requests with the host's own
-`SerializerOptions`, not the source-generated context's options, so the host
+Nothing null crosses to F#, and the seam checks what C# gives before F# is
+called: a field or element the F# type does not let be null (an array's
+elements, a record's fields inside a list) is `Invalid` on its path,
+`tagList[1]`, when the outcome has an `Invalid` case, and an
+`ArgumentException` when not; so an MVC host is covered too. A minimal API
+binds requests with the host's own `SerializerOptions`, not the
+source-generated context's options, so the host
 sets `RespectNullableAnnotations` and `RespectRequiredConstructorParameters`
 there in `ConfigureHttpJsonOptions`. Then an argument left out or sent as
 null is a 400 before any F# is called (csharp-host.feature). The attribute's
